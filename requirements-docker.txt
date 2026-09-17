@@ -1,0 +1,4 @@
+# Docker image — CPU (Windows / macOS / Linux). GPU uchun Dockerfile o'zgarmaydi:
+# NVIDIA runtime + host CUDA driver bo'lsa torch CUDA ni o'zingiz almashtirasiz.
+llama-cpp-python==0.3.35
+huggingface_hub>=0.26.0

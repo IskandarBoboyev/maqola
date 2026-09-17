@@ -1,0 +1,21 @@
+# KO'CHIRISH (API + embedding)
+
+## Shu paket nimalarni o'z ichiga oladi
+- Docker image: offline_bundle/summarizatsiya-image.tar.gz
+- Kod + compose: docker-compose.transfer.yml, .env.transfer
+- Embedding: models/embedding/multilingual-e5-base/
+- Sozlamalar (data/): LAN API 192.168.1.88
+- Yo'riqnoma: docs/OFFLINE-SERVER.md
+
+## Serverda
+```bash
+cd summarizatsiya-v2
+docker load < offline_bundle/summarizatsiya-image.tar.gz
+docker compose -f docker-compose.transfer.yml up -d
+```
+Brauzer: http://SERVER_IP:8000
+
+## Muhim
+- Server LAN da 192.168.1.88 (Ollama :11434, NeMo :8001) ko'rinsin
+- IP boshqacha bo'lsa .env.transfer va UI Sozlamani o'zgartiring
+- Lokal Gemma/Seamless/NLLB shart emas (API ishlatiladi)

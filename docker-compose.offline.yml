@@ -1,0 +1,65 @@
+# Internetsiz / yopiq server — tashqi LAN (Ollama/NeMo) shart emas.
+# Barcha AI workerlar shu konteyner ichida. Multi-GPU: gpus: all.
+#
+# Tayyorlash (internetli mashina):
+#   bash scripts/prepare_offline_bundle.sh
+#
+# Serverda:
+#   docker load < offline_bundle/summarizatsiya-image.tar.gz
+#   docker compose -f docker-compose.offline.yml up -d
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: summarizatsiya:latest
+    container_name: summarizatsiya
+    ports:
+      # Hostda 8000 band bo'lishi mumkin (code-server) — 8080
+      - "8080:8000"
+    env_file:
+      - .env.docker
+    environment:
+      DOC_PLATFORM_HOST: "0.0.0.0"
+      DOC_BIND_HOST: "127.0.0.1"
+      DOC_PLATFORM_PORT: "8000"
+      DOC_USE_MODEL_SERVERS: "1"
+      DOC_OFFLINE_LOCAL: "1"
+      DOC_FORCE_LOCAL_AI: "1"
+      DOC_API_MODE: "0"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      HF_HOME: /app/models/hf_cache
+      MODEL_CACHE_DIR: /app/models/OCR
+      TESSDATA_PREFIX: /app/models/tessdata
+      DOC_LLM_URL: "http://127.0.0.1:8001"
+      DOC_TRANSLATION_URL: "http://127.0.0.1:8003"
+      DOC_OCR_URL: "http://127.0.0.1:8004"
+      DOC_SEAMLESS_URL: "http://127.0.0.1:8006"
+      DOC_TTS_URL: "http://127.0.0.1:8007"
+      DOC_EMBED_URL: "http://127.0.0.1:8008"
+      DOC_TTS_DEVICE: "auto"
+      DOC_EMBED_DEVICE: "cpu"
+      DOC_GPU_GEMMA: "0"
+      DOC_GPU_NLLB: "1"
+      DOC_GPU_TTS: "1"
+      DOC_GPU_TRANSLATEGEMMA: "1"
+      DOC_GPU_SURYA: "2"
+      DOC_GPU_SEAMLESS: "2"
+      DOC_GPU_EMBED: "cpu"
+      NVIDIA_VISIBLE_DEVICES: "all"
+      NVIDIA_DRIVER_CAPABILITIES: "compute,utility"
+    volumes:
+      - ./models:/app/models
+      - ./data:/app/data
+      - ./watched_folders:/app/watched_folders
+      - ./Obyekt:/app/Obyekt
+    shm_size: "4gb"
+    gpus: all
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/models/health"]
+      interval: 30s
+      timeout: 15s
+      retries: 8
+      start_period: 180s

@@ -1,0 +1,36 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.DS_Store
+
+# Maxfiy va mahalliy sozlamalar
+.env
+.env.*
+!.env.example
+!.env.docker
+!.env.transfer
+
+# Mahalliy ma'lumotlar, log va PID
+data/**
+!data/.gitkeep
+*.log
+*.pid
+*creds*
+*credentials*
+
+# Modellar (faqat papka tuzilmasi gitda qoladi — og'irliklar mahalliy)
+models/**
+!models/.gitkeep
+!models/README.txt
+
+# Offline Docker image arxivi (katta)
+offline_bundle/*.tar.gz
+offline_bundle/*.tar
+
+# Kuzatuv papkasidagi foydalanuvchi fayllari
+watched_folders/**
+!watched_folders/.gitkeep

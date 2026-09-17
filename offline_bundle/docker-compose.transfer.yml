@@ -1,0 +1,52 @@
+# Ko'chirish: API (LAN) + lokal embedding. Lokal Gemma/Seamless/NLLB shart emas.
+#
+# Serverda:
+#   docker load < offline_bundle/summarizatsiya-image.tar.gz
+#   docker compose -f docker-compose.transfer.yml up -d
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: summarizatsiya:latest
+    container_name: summarizatsiya
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env.transfer
+    environment:
+      DOC_PLATFORM_HOST: "0.0.0.0"
+      DOC_BIND_HOST: "127.0.0.1"
+      DOC_PLATFORM_PORT: "8000"
+      DOC_USE_MODEL_SERVERS: "1"
+      DOC_OFFLINE_LOCAL: "0"
+      DOC_FORCE_LOCAL_AI: "0"
+      DOC_API_MODE: "1"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      HF_HOME: /app/models/hf_cache
+      MODEL_CACHE_DIR: /app/models/OCR
+      TESSDATA_PREFIX: /app/models/tessdata
+      # Embedding — shu konteynerda
+      DOC_EMBED_URL: "http://127.0.0.1:8008"
+      DOC_EMBED_DEVICE: "cpu"
+      # TTS ixtiyoriy (API bo'lmasa lokal worker)
+      DOC_TTS_URL: "http://127.0.0.1:8007"
+      DOC_TTS_DEVICE: "cpu"
+    volumes:
+      - ./models:/app/models
+      - ./data:/app/data
+      - ./watched_folders:/app/watched_folders
+      - ./Obyekt:/app/Obyekt
+      - ./public:/app/public
+    # LAN API (Ollama/NeMo) hostdan ko'rinsin
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    shm_size: "2gb"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s

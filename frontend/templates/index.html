@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Maxsus sunʼiy intellekt platformasi</title>
+  <link rel="stylesheet" href="/static/css/style.css?v=20260917c" />
+  <link rel="stylesheet" href="/static/css/ai-workspace.css?v=20260917c" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,650;1,9..40,400&display=swap" rel="stylesheet" />
+  <script>
+    try {
+      var t = localStorage.getItem("ui_theme");
+      if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  </script>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="emblem-askar" id="emblem-askar" aria-label="Askar">
+          <video
+            id="askar-video"
+            muted
+            autoplay
+            loop
+            playsinline
+            webkit-playsinline
+            preload="metadata"
+            disablepictureinpicture
+            controlslist="nodownload nofullscreen noremoteplayback"
+          >
+            <source src="/askar.mp4" type="video/mp4" />
+          </video>
+          <span class="askar-code" id="askar-code" aria-hidden="true">93461</span>
+        </div>
+        <script>
+          (function () {
+            var v = document.getElementById("askar-video");
+            var code = document.getElementById("askar-code");
+            if (!v || !code) return;
+            v.muted = true;
+            v.defaultMuted = true;
+            v.loop = true;
+            v.setAttribute("muted", "");
+            v.setAttribute("loop", "");
+            v.playsInline = true;
+            v.removeAttribute("controls");
+            var play = function () { v.play().catch(function () {}); };
+            if (v.readyState >= 2) play();
+            else v.addEventListener("canplay", play, { once: true });
+            var dockTimer = null;
+            function restartCode() {
+              code.classList.remove("is-pop", "is-docked");
+              void code.offsetWidth;
+              code.classList.add("is-pop");
+              if (dockTimer) window.clearTimeout(dockTimer);
+              dockTimer = window.setTimeout(function () {
+                code.classList.add("is-docked");
+              }, 900);
+            }
+            function showCodeOnce() {
+              if (code.classList.contains("is-pop") || code.classList.contains("is-docked")) return;
+              restartCode();
+            }
+            v.addEventListener("timeupdate", function () {
+              if (v.duration && v.currentTime >= Math.min(3.6, Math.max(0.2, v.duration * 0.55))) {
+                showCodeOnce();
+              }
+              if (v.duration && v.currentTime < 0.25 && code.classList.contains("is-docked")) {
+                restartCode();
+              }
+            });
+            v.addEventListener("ended", function () {
+              v.currentTime = 0;
+              play();
+              restartCode();
+            });
+            window.setTimeout(showCodeOnce, 4000);
+          })();
+        </script>
+        <h1>Maxsus sunʼiy intellekt platformasi</h1>
+      </div>
+
+      <div class="topbar-right">
+        <nav class="app-nav" aria-label="Asosiy bo‘limlar">
+          <button type="button" class="nav-btn is-active" data-view="home">
+            <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z"/></svg></span>
+            Kirish
+          </button>
+          <button type="button" class="nav-btn" data-view="pipeline">
+            <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h7v3H4zM13 7h7v3h-7zM4 14h7v3H4zM13 14h7v3h-7z"/><path d="M11 8.5h2M11 15.5h2"/></svg></span>
+            Pipeline
+          </button>
+          <button type="button" class="nav-btn" data-view="flow">
+            <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h10M5 18h7"/></svg></span>
+            Jarayon
+          </button>
+          <button type="button" class="nav-btn" data-view="chat">
+            <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 6h14v9H9l-4 3V6z"/></svg></span>
+            Chat
+          </button>
+          <button type="button" class="nav-btn" data-view="studio">
+            <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/><circle cx="12" cy="12" r="3.2"/><path d="M9.5 9.5 8 8M14.5 14.5 16 16"/></svg></span>
+            AI xizmatlar
+          </button>
+        </nav>
+
+        <div class="status-cluster" id="status-cluster">
+          <button
+            type="button"
+            class="icon-toggle"
+            id="btn-theme"
+            title="Kun rejimi"
+            aria-label="Kun rejimiga o‘tish"
+          >
+            <span class="icon-sun" aria-hidden="true"></span>
+            <span class="icon-moon" aria-hidden="true"></span>
+          </button>
+          <span class="pill" id="pill-device">Qurilma…</span>
+          <span class="pill" id="pill-queue">Navbat: 0</span>
+          <button
+            type="button"
+            class="pill pill-offline is-unknown"
+            id="btn-offline"
+            title="Modellar holati"
+            aria-label="Modellar holatini ochish"
+            aria-haspopup="dialog"
+            aria-controls="models-modal"
+            aria-expanded="false"
+            onclick="window.openModelsModal&&window.openModelsModal(event)"
+          >
+            <span class="model-dot" aria-hidden="true"></span>
+            <span id="pill-offline-text">Offline</span>
+          </button>
+          <button
+            type="button"
+            class="icon-toggle"
+            id="btn-sidebar"
+            title="Sozlamalar"
+            aria-label="Sozlamalarni ochish"
+            aria-controls="sidebar"
+            aria-expanded="false"
+          >
+            <svg class="icon-gear" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <section class="view view-home" id="view-home">
+      <div class="home-backdrop" aria-hidden="true">
+        <div class="home-vawe">
+          <img class="home-vawe-img home-vawe-dark" src="/static/img/vawe_blue.png" alt="" />
+          <img class="home-vawe-img home-vawe-light" src="/static/img/vawe_white.png" alt="" />
+        </div>
+        <svg class="home-signal-net" id="home-signal-net" viewBox="0 0 1000 700" preserveAspectRatio="none" focusable="false">
+          <defs>
+            <linearGradient id="home-flow-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="var(--home-flow-a)" stop-opacity="0" />
+              <stop offset="40%" stop-color="var(--home-flow-b)" stop-opacity="1" />
+              <stop offset="100%" stop-color="var(--home-flow-a)" stop-opacity="0.15" />
+            </linearGradient>
+            <filter id="home-glow" x="-50%" y="-50%" width="200%" height="200%">
+              <feGaussianBlur stdDeviation="2.4" result="b" />
+              <feMerge>
+                <feMergeNode in="b" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
+          <g id="home-signal-paths" fill="none" stroke-linecap="round" filter="url(#home-glow)"></g>
+          <g id="home-signal-anchors"></g>
+        </svg>
+      </div>
+
+      <div class="home-hero">
+        <div class="home-col home-col-left" aria-label="Chap davlatlar va xulosalar">
+          <div class="home-col-cards" id="home-col-left"></div>
+          <div class="home-detail home-detail-side is-open" id="home-detail">
+            <div class="home-detail-head">
+              <h2 class="view-title" id="home-detail-title">Tanlangan davlat xulosalari</h2>
+              <button type="button" class="btn btn-tiny" id="btn-home-all" hidden>Barchasi</button>
+            </div>
+            <div class="home-grid" id="home-grid" aria-live="polite"></div>
+            <div class="skeleton-grid" id="home-skeleton" aria-hidden="true" hidden>
+              <div class="skeleton-card">
+                <span class="skeleton h-16 w-60"></span>
+                <span class="skeleton w-40"></span>
+                <span class="skeleton h-72"></span>
+              </div>
+              <div class="skeleton-card">
+                <span class="skeleton h-16 w-80"></span>
+                <span class="skeleton w-40"></span>
+                <span class="skeleton h-72"></span>
+              </div>
+            </div>
+            <div class="empty home-detail-empty" id="home-empty" hidden>
+              <h2>Hali xulosa yo‘q</h2>
+              <p>Tanlangan davrda xulosa yo‘q. Pipeline da fayl qo‘shing yoki boshqa davrni tanlang.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="home-col home-col-center">
+          <div class="home-holo-stage">
+            <div class="home-machine is-a" aria-hidden="true">
+              <span class="home-machine-core"></span>
+              <span class="home-machine-ring"></span>
+            </div>
+            <div class="home-machine is-b" aria-hidden="true">
+              <span class="home-machine-core"></span>
+              <span class="home-machine-ring"></span>
+            </div>
+            <div class="home-machine is-c" aria-hidden="true">
+              <span class="home-machine-core"></span>
+              <span class="home-machine-ring"></span>
+            </div>
+            <div class="home-machine is-d" aria-hidden="true">
+              <span class="home-machine-core"></span>
+              <span class="home-machine-ring"></span>
+            </div>
+            <div class="home-holo-core" id="home-holo-core">
+              <img
+                class="home-emblem-holo"
+                src="/static/img/mudofaa-emblem-glass.png?v=1"
+                alt="Oʻzbekiston Respublikasi Mudofaa vazirligi"
+                width="720"
+                height="720"
+              />
+              <span class="home-glow-aura" aria-hidden="true"></span>
+            </div>
+          </div>
+          <div class="home-banner">
+            <span>Davlatlar bo‘yicha xulosalar</span>
+          </div>
+          <div class="period-tabs home-period-tabs" id="period-tabs">
+            <button type="button" class="nav-btn is-active" data-period="day">Kunlik</button>
+            <button type="button" class="nav-btn" data-period="week">Haftalik</button>
+            <button type="button" class="nav-btn" data-period="month">Oylik</button>
+            <button type="button" class="nav-btn" data-period="year">Yillik</button>
+          </div>
+          <div class="home-col-map home-map-pane is-center" id="home-map-pane-center">
+            <div class="home-map-scene" id="home-map-scene">
+              <div class="home-map-stack" id="home-map-stack">
+                <div class="home-map-shadow" aria-hidden="true"></div>
+                <div class="home-country-glass-inner country-glass-inner home-map-surface" id="home-country-map-center"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="home-col home-col-right" aria-label="Davlatlar va diagramma">
+          <div class="home-col-cards" id="home-col-right"></div>
+          <div class="home-chart-panel" id="home-chart-panel">
+            <div class="home-chart-head">
+              <h2 class="view-title" id="home-chart-title">Maʼlumotlar diagrammasi</h2>
+            </div>
+            <div class="home-stat-chart" id="home-stat-chart" role="img" aria-label="Davlatlar bo‘yicha diagramma"></div>
+            <div class="home-stat-meta" id="home-stat-meta"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Eski ID lar (JS mosligi) -->
+      <div id="home-countries" hidden></div>
+      <div id="stat-list" hidden></div>
+      <div id="stat-chart" hidden></div>
+      <button type="button" id="btn-stats-chart" hidden></button>
+    </section>
+
+    <section class="view view-pipeline" id="view-pipeline" hidden>
+    <div class="shell">
+      <aside class="sidebar" id="sidebar" aria-label="Sozlamalar va fayllar" aria-hidden="true">
+        <section class="side-block">
+          <h2>Sozlamalar</h2>
+          <p class="hint ai-services-lead">Har bir davlat uchun kuzatuv papkasini tanlang. Tanlangan papka (shu disk yoki tarmoq) doimiy kuzatiladi. Keyin AI xizmatlarini sozlang.</p>
+          <p class="hint" id="files-value" hidden></p>
+          <ul class="country-file-list country-settings-list" id="country-file-list"></ul>
+        </section>
+      </aside>
+
+      <main class="workspace" id="workspace">
+        <div class="country-glass" id="pipeline-country-glass" aria-hidden="true" hidden>
+          <div class="country-glass-inner" id="pipeline-country-map"></div>
+        </div>
+        <div class="workspace-scroll" id="workspace-scroll">
+          <div class="country-tabs" id="pipeline-countries" aria-label="Davlatlar"></div>
+          <div class="pipeline-file-bar">
+            <div>
+              <strong id="pipeline-country-title">Oʻzbekiston</strong>
+              <span class="pipeline-file-path" id="pipeline-file-path">Fayl tanlanmagan</span>
+            </div>
+          </div>
+          <div class="feed" id="feed" aria-live="polite"></div>
+          <div class="feed-skeleton" id="feed-skeleton" hidden aria-hidden="true">
+            <div class="skeleton-card">
+              <span class="skeleton h-16 w-60"></span>
+              <span class="skeleton w-40"></span>
+              <span class="skeleton h-72"></span>
+            </div>
+            <div class="skeleton-card">
+              <span class="skeleton h-16 w-80"></span>
+              <span class="skeleton w-40"></span>
+              <span class="skeleton h-72"></span>
+            </div>
+          </div>
+          <div class="feed-sentinel" id="sentinel" hidden>
+            <span class="spinner"></span>
+            <span>Yana yuklanmoqda…</span>
+          </div>
+          <div class="empty" id="empty-state" hidden>
+            <div class="empty-icon" aria-hidden="true"></div>
+            <h2>Hali qayta ishlangan fayl yo‘q</h2>
+            <p>
+              Yuqoridan davlatni tanlang, chapdan shu davlat uchun fayl qo‘shing.
+            </p>
+          </div>
+        </div>
+      </main>
+    </div>
+    </section>
+
+    <section class="view view-flow" id="view-flow" hidden>
+      <div class="flow-page">
+        <div class="flow-head">
+          <div class="flow-head-text">
+            <h2 class="view-title">Jarayon</h2>
+            <p class="hint">Fayl kelishidan o‘qish, xulosa, tarjima va natijagacha — bosqichma-bosqich</p>
+          </div>
+          <button type="button" class="btn btn-tiny" id="btn-flow-refresh">Yangilash</button>
+        </div>
+        <div class="flow-files" id="flow-files" aria-label="Fayllar"></div>
+        <ol class="flow-track" id="flow-track" aria-label="Ish oqimi"></ol>
+        <div class="flow-active" id="flow-active" aria-live="polite"></div>
+        <div class="flow-journey" id="flow-journey"></div>
+      </div>
+    </section>
+
+    <section class="view view-chat" id="view-chat" hidden>
+      <div class="chat-layout">
+        <aside class="chat-sidebar" aria-label="Suhbatlar">
+          <button type="button" class="btn btn-primary chat-new-btn" id="btn-chat-new">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            Yangi chat
+          </button>
+          <div class="chat-sessions" id="chat-sessions" role="list"></div>
+        </aside>
+        <div class="chat-shell">
+          <div class="chat-head">
+            <div class="chat-head-row">
+              <h2 class="view-title" id="chat-active-title">RAG chat</h2>
+            </div>
+            <div class="country-tabs" id="chat-countries" aria-label="Davlat RAG"></div>
+            <p class="hint">Javob faqat tanlangan davlatning RAG bazasidan. Mikrofon — o‘zbekcha ovozli so‘rov.</p>
+          </div>
+          <div class="chat-messages" id="chat-messages" aria-live="polite">
+            <div class="chat-bubble bot">
+              Salom. Yaxshi deb bilgan PDF, Word, rasm yoki audio matnini Pipeline da «Bazaga yozish» orqali saqlang. Keyin shu yerda savol bering. Ovozli so‘rov uchun mikrofon tugmasini bosing.
+            </div>
+          </div>
+          <form class="chat-form" id="chat-form">
+            <textarea
+              id="chat-input"
+              rows="2"
+              placeholder="Savolingizni yozing yoki mikrofon bilan ayting…"
+              maxlength="8000"
+            ></textarea>
+            <div class="chat-form-actions">
+              <input
+                type="file"
+                id="chat-voice-file"
+                accept="audio/*,video/*,.wav,.mp3,.ogg,.webm,.m4a,.mp4"
+                hidden
+              />
+              <button
+                type="button"
+                class="btn btn-chat-mic"
+                id="btn-chat-mic"
+                title="O‘zbekcha ovozli so‘rov"
+                aria-label="Ovozli so‘rovni yozib olish"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Zm-7 9a1 1 0 0 1 2 0 5 5 0 0 0 10 0 1 1 0 1 1 2 0 7 7 0 0 1-6 6.93V21a1 1 0 1 1-2 0v-2.07A7 7 0 0 1 5 12Z"
+                    fill="currentColor"
+                  />
+                </svg>
+              </button>
+              <button type="submit" class="btn btn-primary" id="btn-chat-send">Yuborish</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section class="view view-studio" id="view-studio" hidden>
+      <div class="aws-shell" id="aws-shell">
+        <aside class="aws-rail" aria-label="AI xizmatlari">
+          <div class="aws-rail-brand" id="aws-rail-home" role="button" tabindex="0" title="Xizmatlar ro‘yxati">
+            <span class="aws-rail-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/><circle cx="12" cy="12" r="3.2"/><path d="M9.5 9.5 8 8M14.5 14.5 16 16"/></svg>
+            </span>
+            <div>
+              <strong>AI xizmatlar</strong>
+              <small>Ish maydoni</small>
+            </div>
+          </div>
+          <nav class="aws-rail-nav" id="aws-rail-nav">
+            <button type="button" class="aws-rail-btn" data-aws-mod="denoise">
+              <span class="aws-rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 14v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/><path d="M8 10c1.5-3 6.5-3 8 0"/><path d="M12 4v7"/></svg></span>
+              Shovqin tozalash
+            </button>
+            <button type="button" class="aws-rail-btn" data-aws-mod="transcribe">
+              <span class="aws-rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
+              Transkripsiya
+            </button>
+            <button type="button" class="aws-rail-btn" data-aws-mod="live">
+              <span class="aws-rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><circle cx="19" cy="6" r="2"/></svg></span>
+              Ovoz tarjimasi
+            </button>
+            <button type="button" class="aws-rail-btn" data-aws-mod="ocr">
+              <span class="aws-rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 15l2.2-3 2 2.2L15 11l3 4"/></svg></span>
+              Matn ajratish
+            </button>
+            <button type="button" class="aws-rail-btn" data-aws-mod="docqa">
+              <span class="aws-rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></span>
+              Fayl suhbat
+            </button>
+            <button type="button" class="aws-rail-btn" data-aws-mod="translate">
+              <span class="aws-rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h9M8 6c0 6-4 10-6 12M12 6c0 4-1.5 7-4 9"/><path d="M14 13h7l-3.5 8h-2L14 13Z"/></svg></span>
+              Tarjima
+            </button>
+          </nav>
+          <p class="aws-rail-foot">Mahalliy xizmatlar · oflayn ishlaydi</p>
+        </aside>
+
+        <main class="aws-main">
+          <div class="aws-panel is-active" data-aws-panel="home" id="aws-panel-home">
+            <header class="aws-hero-head">
+              <p class="aws-kicker">AI xizmatlar</p>
+              <h2>Xizmatni tanlang</h2>
+              <p class="aws-lead">Shovqin tozalash, transkripsiya, ovoz tarjimasi, matn ajratish, fayl suhbat va tarjima.</p>
+            </header>
+            <div class="aws-cards" id="aws-cards">
+              <button type="button" class="aws-card" data-aws-mod="denoise">
+                <div class="aws-card-top">
+                  <span class="aws-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 14v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/><path d="M8 10c1.5-3 6.5-3 8 0"/><path d="M12 4v7"/></svg></span>
+                  <span class="aws-card-tag">Audio</span>
+                </div>
+                <h3>Shovqindan tozalash</h3>
+                <p>Shovqinli ovozni tozalash va asl bilan solishtirish.</p>
+              </button>
+              <button type="button" class="aws-card" data-aws-mod="transcribe">
+                <div class="aws-card-top">
+                  <span class="aws-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
+                  <span class="aws-card-tag">Audio</span>
+                </div>
+                <h3>Transkripsiya</h3>
+                <p>Ovozni matnga aylantirish, vaqt belgisi va eksport.</p>
+              </button>
+              <button type="button" class="aws-card" data-aws-mod="live">
+                <div class="aws-card-top">
+                  <span class="aws-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><circle cx="19" cy="6" r="2"/></svg></span>
+                  <span class="aws-card-tag">Audio</span>
+                </div>
+                <h3>Ovoz tarjimasi</h3>
+                <p>Gapiring — nutq tanlangan tilga tarjima qilib, chat kabi yoziladi.</p>
+              </button>
+              <button type="button" class="aws-card" data-aws-mod="ocr">
+                <div class="aws-card-top">
+                  <span class="aws-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 15l2.2-3 2 2.2L15 11l3 4"/></svg></span>
+                  <span class="aws-card-tag">Hujjat</span>
+                </div>
+                <h3>Matn ajratish</h3>
+                <p>Rasm yoki PDF dan matn olish va tahrirlash.</p>
+              </button>
+              <button type="button" class="aws-card" data-aws-mod="docqa">
+                <div class="aws-card-top">
+                  <span class="aws-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></span>
+                  <span class="aws-card-tag">Hujjat</span>
+                </div>
+                <h3>Fayl suhbat</h3>
+                <p>Fayl yuklang — qisqa mazmun va savol-javob (alohida baza).</p>
+              </button>
+              <button type="button" class="aws-card" data-aws-mod="translate">
+                <div class="aws-card-top">
+                  <span class="aws-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h9M8 6c0 6-4 10-6 12M12 6c0 4-1.5 7-4 9"/><path d="M14 13h7l-3.5 8h-2L14 13Z"/></svg></span>
+                  <span class="aws-card-tag">Matn</span>
+                </div>
+                <h3>Tarjima</h3>
+                <p>Qaysi tildan qaysi tilga — tanlab tarjima qiling.</p>
+              </button>
+            </div>
+          </div>
+
+          <div class="aws-panel" data-aws-panel="denoise" id="aws-panel-denoise" hidden>
+            <div class="aws-busy-banner" id="aws-denoise-busy"><span class="aws-spinner" aria-hidden="true"></span> Tozalash jarayoni ketmoqda…</div>
+            <header class="aws-panel-head">
+              <div>
+                <p class="aws-kicker">Audio</p>
+                <h2>Shovqindan tozalash</h2>
+              </div>
+              <div class="aws-metrics" id="aws-denoise-metrics">
+                <span class="aws-badge" id="aws-snr-badge">Sifat —</span>
+              </div>
+            </header>
+            <div class="aws-dropzone" id="aws-denoise-drop" tabindex="0">
+              <input type="file" id="aws-denoise-file" accept="audio/*,video/*,.wav,.mp3,.flac,.ogg,.opus,.webm,.m4a,.mp4,.aac,.wma,.mkv,.mov" hidden />
+              <strong>Audio yuklang yoki sudrab tashlang</strong>
+              <span>WAV · MP3 · FLAC · OGG</span>
+              <div class="aws-drop-actions">
+                <button type="button" class="btn btn-primary" id="aws-denoise-pick">Fayl tanlash</button>
+                <button type="button" class="btn" id="aws-denoise-mic">Mikrofon</button>
+              </div>
+            </div>
+            <div class="aws-action-bar">
+              <button type="button" class="btn btn-primary" id="aws-denoise-run" disabled>Tozalashni boshlash</button>
+              <span class="aws-progress" id="aws-denoise-progress" hidden><span class="aws-spinner" aria-hidden="true"></span> Jarayon ketmoqda…</span>
+            </div>
+            <div class="aws-ab" id="aws-ab" hidden>
+              <div class="aws-ab-grid">
+                <div class="aws-wave-block" id="aws-block-orig" data-ab="orig">
+                  <div class="aws-wave-head">
+                    <div class="aws-wave-label">Asl audio (shovqinli)</div>
+                    <button type="button" class="btn btn-tiny" id="aws-play-orig">Eshitish</button>
+                  </div>
+                  <canvas class="aws-wave" id="aws-wave-orig" width="600" height="72"></canvas>
+                  <audio id="aws-audio-orig" controls preload="metadata"></audio>
+                </div>
+                <div class="aws-wave-block is-empty" id="aws-block-clean" data-ab="clean">
+                  <div class="aws-wave-head">
+                    <div class="aws-wave-label">Tozalangan audio</div>
+                    <button type="button" class="btn btn-tiny" id="aws-play-clean" disabled>Eshitish</button>
+                  </div>
+                  <canvas class="aws-wave" id="aws-wave-clean" width="600" height="72"></canvas>
+                  <audio id="aws-audio-clean" controls preload="metadata"></audio>
+                  <p class="aws-hint aws-clean-hint" id="aws-clean-hint">Hali tozalanmagan — «Tozalashni boshlash» ni bosing.</p>
+                </div>
+              </div>
+              <div class="aws-transport">
+                <button type="button" class="btn" id="aws-send-transcribe">Transkripsiyaga →</button>
+                <span class="aws-hint" id="aws-ab-hint" style="margin:0">Har birini alohida eshiting — farqni solishtirish uchun.</span>
+              </div>
+            </div>
+            <p class="aws-hint" id="aws-denoise-hint">Fayl yuklang, keyin «Tozalashni boshlash» ni bosing.</p>
+          </div>
+
+          <div class="aws-panel" data-aws-panel="transcribe" id="aws-panel-transcribe" hidden>
+            <div class="aws-busy-banner" id="aws-asr-busy"><span class="aws-spinner" aria-hidden="true"></span> Transkripsiya jarayoni ketmoqda…</div>
+            <header class="aws-panel-head">
+              <div>
+                <p class="aws-kicker">Audio</p>
+                <h2>Transkripsiya</h2>
+              </div>
+              <div class="aws-export">
+                <button type="button" class="btn btn-tiny" id="aws-asr-copy">Nusxa olish</button>
+                <button type="button" class="btn btn-tiny" data-aws-export="txt">TXT</button>
+                <button type="button" class="btn btn-tiny" data-aws-export="srt">SRT</button>
+                <button type="button" class="btn btn-tiny" data-aws-export="vtt">VTT</button>
+                <button type="button" class="btn" id="aws-send-translate">Tarjimaga →</button>
+              </div>
+            </header>
+            <div class="aws-asr-toolbar" id="aws-asr-drop" tabindex="0">
+              <input type="file" id="aws-asr-file" accept="audio/*,video/*,.wav,.mp3,.flac,.ogg,.mp4,.mkv" hidden />
+              <button type="button" class="btn" id="aws-asr-pick">Fayl tanlash</button>
+              <button type="button" class="btn btn-primary" id="aws-asr-run" disabled>Matnga aylantirish</button>
+              <div class="aws-asr-lang-dd" id="aws-asr-lang-dd">
+                <button
+                  type="button"
+                  class="btn aws-asr-lang-btn"
+                  id="aws-asr-lang-btn"
+                  aria-haspopup="listbox"
+                  aria-expanded="false"
+                  aria-controls="aws-asr-lang-menu"
+                >
+                  <span id="aws-asr-lang-label">Til · Avto</span>
+                  <span class="aws-asr-lang-caret" aria-hidden="true">▾</span>
+                </button>
+                <ul class="aws-asr-lang-menu" id="aws-asr-lang-menu" role="listbox" hidden></ul>
+              </div>
+              <span class="aws-asr-file-hint" id="aws-asr-file-hint">Audio yuklang · WAV MP3 MP4</span>
+              <span class="aws-progress" id="aws-asr-progress" hidden>
+                <span class="aws-spinner" aria-hidden="true"></span>
+                <span id="aws-asr-progress-text">Jarayon…</span>
+                <span class="aws-pct" id="aws-asr-pct">0%</span>
+                <span class="aws-pct-bar" aria-hidden="true"><i id="aws-asr-pct-fill"></i></span>
+              </span>
+            </div>
+            <div class="aws-asr-layout">
+              <div class="aws-asr-player">
+                <audio id="aws-asr-audio" controls></audio>
+                <div class="aws-asr-status" id="aws-asr-status">Matn hali yo‘q</div>
+              </div>
+              <div class="aws-transcript" id="aws-transcript" aria-live="polite"></div>
+            </div>
+          </div>
+
+          <div class="aws-panel" data-aws-panel="live" id="aws-panel-live" hidden>
+            <div class="aws-busy-banner" id="aws-live-busy"><span class="aws-spinner" aria-hidden="true"></span> Tilga tarjima qilinmoqda…</div>
+            <header class="aws-panel-head">
+              <div>
+                <p class="aws-kicker">Audio</p>
+                <h2>Ovoz tarjimasi</h2>
+                <p class="aws-hint" style="margin:6px 0 0">Mikrofonni bosing, gapiring, yana bosing — nutq tanlangan tilga tarjima qilib ketma-ket yoziladi.</p>
+              </div>
+              <div class="aws-export">
+                <label class="aws-live-lang">
+                  <span>Tarjima tili</span>
+                  <select id="aws-live-lang" aria-label="Tarjima tili">
+                    <option value="auto">Avto (eshitilgan til)</option>
+                    <option value="uz">O‘zbekcha</option>
+                    <option value="ru">Ruscha</option>
+                    <option value="en">Inglizcha</option>
+                    <option value="kk">Qozoqcha</option>
+                    <option value="ky">Qirg‘izcha</option>
+                    <option value="tg">Tojikcha</option>
+                    <option value="tr">Turkcha</option>
+                    <option value="ar">Arabcha</option>
+                    <option value="zh">Xitoycha</option>
+                    <option value="de">Nemischa</option>
+                    <option value="fr">Fransuzcha</option>
+                    <option value="es">Ispancha</option>
+                  </select>
+                </label>
+                <button type="button" class="btn" id="aws-live-copy" disabled>Nusxa</button>
+                <button type="button" class="btn" id="aws-live-clear" disabled>Hammasi o‘chirish</button>
+              </div>
+            </header>
+            <div class="aws-live-shell">
+              <div class="aws-live-messages" id="aws-live-messages" aria-live="polite">
+                <div class="aws-live-empty" id="aws-live-empty">Hali yozuv yo‘q. Tilni tanlang, mikrofonni bosing va gapiring.</div>
+              </div>
+              <div class="aws-live-bar">
+                <button type="button" class="btn btn-primary aws-live-mic" id="aws-live-mic" aria-pressed="false">
+                  <span class="aws-live-mic-dot" aria-hidden="true"></span>
+                  <span id="aws-live-mic-label">Mikrofonni yoqish</span>
+                </button>
+                <span class="aws-progress" id="aws-live-progress" hidden><span class="aws-spinner" aria-hidden="true"></span> Jarayon…</span>
+                <span class="aws-hint" id="aws-live-status"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="aws-panel" data-aws-panel="ocr" id="aws-panel-ocr" hidden>
+            <div class="aws-busy-banner" id="aws-ocr-busy"><span class="aws-spinner" aria-hidden="true"></span> Matn ajratish jarayoni ketmoqda…</div>
+            <header class="aws-panel-head">
+              <div>
+                <p class="aws-kicker">Hujjat</p>
+                <h2>Matn ajratish</h2>
+                <p class="aws-hint" style="margin:6px 0 0">Tesseract OCR (rus/o‘zbek/ingliz). PDF matn qatlami bo‘lsa u olinadi. GPU model kerak bo‘lsa navbat kutadi.</p>
+              </div>
+              <div class="aws-metrics">
+                <span class="aws-badge" id="aws-ocr-pages">0 / 0 sahifa</span>
+                <button type="button" class="btn btn-tiny" id="aws-ocr-prev">←</button>
+                <button type="button" class="btn btn-tiny" id="aws-ocr-next">→</button>
+              </div>
+            </header>
+            <div class="aws-ocr-split">
+              <div class="aws-ocr-viewer">
+                <div class="aws-dropzone aws-dropzone-slim" id="aws-ocr-drop" tabindex="0">
+                  <input type="file" id="aws-ocr-file" accept="image/*,.pdf,.png,.jpg,.jpeg,.webp,.tif,.tiff" hidden />
+                  <strong>Rasm yoki PDF yuklang</strong>
+                  <span>PNG · JPG · WEBP · PDF</span>
+                  <div class="aws-drop-actions">
+                    <button type="button" class="btn btn-primary" id="aws-ocr-pick">Fayl tanlash</button>
+                  </div>
+                </div>
+                <div class="aws-action-bar">
+                  <button type="button" class="btn btn-primary" id="aws-ocr-run" disabled>Matnni ajratish</button>
+                  <span class="aws-progress" id="aws-ocr-progress" hidden><span class="aws-spinner" aria-hidden="true"></span> Jarayon ketmoqda…</span>
+                </div>
+                <div class="aws-ocr-canvas-wrap" id="aws-ocr-preview" hidden>
+                  <img id="aws-ocr-img" alt="Hujjat ko‘rinishi" />
+                  <div class="aws-ocr-boxes" id="aws-ocr-boxes" aria-hidden="true"></div>
+                </div>
+              </div>
+              <div class="aws-ocr-editor">
+                <div class="aws-ocr-toolbar">
+                  <button type="button" class="btn" id="aws-ocr-copy">Nusxa olish</button>
+                  <button type="button" class="btn" id="aws-ocr-to-translate">Tarjimaga →</button>
+                </div>
+                <textarea id="aws-ocr-text" placeholder="Ajratilgan matn shu yerda tahrirlanadi…"></textarea>
+              </div>
+            </div>
+          </div>
+
+          <div class="aws-panel" data-aws-panel="docqa" id="aws-panel-docqa" hidden>
+            <div class="aws-busy-banner" id="aws-docqa-busy"><span class="aws-spinner" aria-hidden="true"></span> Jarayon ketmoqda…</div>
+            <header class="aws-panel-head">
+              <div>
+                <p class="aws-kicker">Hujjat</p>
+                <h2>Fayl suhbat</h2>
+                <p class="aws-hint" style="margin:6px 0 0">Fayl darhol saqlanadi. Suhbat matn chiqishi bilan ochiladi; xulosa fonda yoziladi. Max 80 MB.</p>
+              </div>
+              <span class="aws-badge" id="aws-docqa-badge">Fayl yo‘q</span>
+            </header>
+            <div class="aws-docqa-layout">
+              <div class="aws-docqa-side">
+                <div class="aws-dropzone aws-dropzone-slim" id="aws-docqa-drop" tabindex="0">
+                  <input type="file" id="aws-docqa-file" accept=".pdf,.docx,.txt,.md,.rtf,image/*,audio/*,.wav,.mp3,.flac,.ogg,.m4a,.mp4,.png,.jpg,.jpeg,.webp" hidden />
+                  <strong>Fayl yuklang</strong>
+                  <span>PDF · DOCX · TXT · rasm · audio · max 80 MB</span>
+                  <div class="aws-drop-actions">
+                    <button type="button" class="btn btn-primary" id="aws-docqa-pick">Fayl tanlash</button>
+                  </div>
+                </div>
+                <div class="aws-action-bar">
+                  <button type="button" class="btn btn-primary" id="aws-docqa-summarize" disabled>Qisqa mazmun</button>
+                  <button type="button" class="btn" id="aws-docqa-delete" disabled>O‘chirish</button>
+                  <span class="aws-progress" id="aws-docqa-progress" hidden><span class="aws-spinner" aria-hidden="true"></span> Jarayon…</span>
+                </div>
+                <div class="aws-docqa-meta" id="aws-docqa-meta">Hali fayl yuklanmagan.</div>
+                <label class="aws-docqa-block">
+                  <span>Qisqa mazmun</span>
+                  <textarea id="aws-docqa-summary" readonly placeholder="«Qisqa mazmun» ni bosing…"></textarea>
+                </label>
+              </div>
+              <div class="aws-docqa-chat">
+                <div class="aws-docqa-messages" id="aws-docqa-messages" aria-live="polite">
+                  <div class="aws-docqa-bubble bot">Fayl yuklang, so‘ng shu hujjat bo‘yicha savol bering.</div>
+                </div>
+                <form class="aws-docqa-form" id="aws-docqa-form">
+                  <input type="text" id="aws-docqa-input" placeholder="Savolingiz…" autocomplete="off" disabled />
+                  <button type="submit" class="btn btn-primary" id="aws-docqa-ask" disabled>So‘rash</button>
+                </form>
+              </div>
+            </div>
+          </div>
+
+          <div class="aws-panel" data-aws-panel="translate" id="aws-panel-translate" hidden>
+            <div class="aws-busy-banner" id="aws-nllb-busy"><span class="aws-spinner" aria-hidden="true"></span> Tarjima jarayoni ketmoqda…</div>
+            <header class="aws-panel-head aws-panel-head-compact">
+              <div>
+                <p class="aws-kicker">Matn</p>
+                <h2>Tarjima</h2>
+              </div>
+              <span class="aws-hint" id="aws-nllb-status"></span>
+            </header>
+            <div class="aws-nllb-split">
+              <div class="aws-nllb-pane">
+                <div class="aws-nllb-meta">
+                  <select id="aws-lang-src" class="aws-nllb-lang" aria-label="Qaysi tildan"></select>
+                  <span class="aws-nllb-meta-actions">
+                    <span id="aws-src-count">0 belgi</span>
+                    <button type="button" class="btn btn-tiny" id="aws-nllb-clear" title="Matnni tozalash">Tozalash</button>
+                  </span>
+                </div>
+                <textarea id="aws-nllb-src" placeholder="Asl matn…"></textarea>
+              </div>
+              <button type="button" class="btn aws-nllb-swap" id="aws-lang-swap" title="Tillarni almashtirish">⇄</button>
+              <div class="aws-nllb-pane">
+                <div class="aws-nllb-meta">
+                  <select id="aws-lang-tgt" class="aws-nllb-lang" aria-label="Qaysi tilga"></select>
+                  <span class="aws-nllb-meta-actions">
+                    <span id="aws-tgt-count">0 belgi</span>
+                    <button type="button" class="btn btn-tiny" id="aws-nllb-copy" title="Natijani nusxalash">Nusxa</button>
+                  </span>
+                </div>
+                <textarea id="aws-nllb-tgt" placeholder="Tarjima…" readonly></textarea>
+              </div>
+            </div>
+            <div class="aws-action-bar">
+              <button type="button" class="btn btn-primary" id="aws-nllb-run">Tarjimani boshlash</button>
+              <button type="button" class="btn" id="aws-nllb-cancel" disabled>To‘xtatish</button>
+              <span class="aws-progress" id="aws-nllb-progress" hidden><span class="aws-spinner" aria-hidden="true"></span> Jarayon ketmoqda…</span>
+            </div>
+          </div>
+        </main>
+      </div>
+    </section>
+  </div>
+
+  <div class="picker-modal" id="picker-modal" hidden>
+    <div class="picker-dialog" role="dialog" aria-modal="true" aria-labelledby="picker-title">
+      <div class="picker-dialog-head">
+        <div class="picker-dialog-titles">
+          <h3 id="picker-title">Papka tanlash</h3>
+          <p class="picker-hint" id="picker-hint">Papkani oching va tanlang. Tarmoq ulashuvi: //192.168.x.x/Ulashuv</p>
+        </div>
+        <button type="button" class="btn btn-tiny" id="btn-picker-close">Yopish</button>
+      </div>
+      <div class="picker-panel" id="picker-panel">
+        <div class="picker-shortcuts" id="picker-shortcuts"></div>
+        <form class="picker-goto" id="picker-goto" autocomplete="off">
+          <input
+            type="text"
+            id="picker-path-input"
+            name="path"
+            spellcheck="false"
+            placeholder="Yo‘l: Obyekt/… yoki //192.168.1.50/Ulashuv/papka"
+            aria-label="Papka yo‘li"
+          />
+          <button type="submit" class="btn btn-tiny">O‘tish</button>
+        </form>
+        <div class="picker-toolbar">
+          <button type="button" class="btn btn-tiny" id="btn-browse-up" title="Yuqoriga">← Orqaga</button>
+          <nav class="picker-crumbs" id="picker-crumbs" aria-label="Yo‘l"></nav>
+          <label class="picker-dirs-only">
+            <input type="checkbox" id="picker-dirs-only" checked />
+            Faqat papkalar
+          </label>
+        </div>
+        <div class="picker-path" id="picker-path" hidden title=""></div>
+        <div class="picker-list" id="picker-list" role="list"></div>
+      </div>
+      <div class="picker-footer">
+        <button type="button" class="btn btn-tiny" id="btn-upload-file" title="Shu kompyuterdan papka tanlash">Brauzerdan papka</button>
+        <button type="button" class="btn btn-primary" id="btn-use-folder">Tanlash</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="ai-modal" id="ai-settings-modal" hidden>
+    <div class="ai-dialog" role="dialog" aria-modal="true" aria-labelledby="ai-modal-title">
+      <div class="ai-dialog-head">
+        <div>
+          <p class="ai-dialog-kicker">AI xizmati</p>
+          <h3 id="ai-modal-title">Xulosa</h3>
+        </div>
+        <button type="button" class="btn btn-tiny" id="btn-ai-modal-close">Yopish</button>
+      </div>
+      <div class="ai-dialog-body" id="ai-modal-body"></div>
+      <div class="ai-dialog-foot">
+        <p class="ai-test-msg" id="ai-test-msg" hidden></p>
+        <div class="ai-dialog-actions">
+          <button type="button" class="btn" id="btn-ai-test">Ulanishni tekshirish</button>
+          <button type="button" class="btn btn-primary" id="btn-ai-save">Saqlash</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="ai-modal" id="models-modal" hidden>
+    <div class="ai-dialog models-dialog" role="dialog" aria-modal="true" aria-labelledby="models-modal-title">
+      <div class="ai-dialog-head">
+        <div>
+          <p class="ai-dialog-kicker">Offline / lokal</p>
+          <h3 id="models-modal-title">Modellar holati</h3>
+        </div>
+        <button type="button" class="btn btn-tiny" id="btn-models-modal-close">Yopish</button>
+      </div>
+      <div class="ai-dialog-body models-modal-body">
+        <p class="hint models-modal-hint">
+          O‘chiq xizmat yonidagi <strong>Ishga tushirish</strong> ni bosing.
+        </p>
+        <div class="model-control-list" id="model-control-list"></div>
+        <!-- Holat sinxronlash uchun yashirin chip lar (eski kod yo‘llari) -->
+        <div class="model-health model-health-modal" id="model-health" hidden aria-hidden="true">
+          <button type="button" class="model-chip is-unknown" data-worker="gemma" data-service="summarization" title="Xulosa">
+            <span class="model-dot" aria-hidden="true"></span>
+            <span class="model-chip-text">Xulosa</span>
+          </button>
+          <button type="button" class="model-chip is-unknown" data-worker="seamless" data-service="transcription" title="Transkripsiya">
+            <span class="model-dot" aria-hidden="true"></span>
+            <span class="model-chip-text">Transkripsiya</span>
+          </button>
+          <button type="button" class="model-chip is-unknown" id="chip-translate" data-worker="nllb" data-service="translation" title="Tarjima">
+            <span class="model-dot" aria-hidden="true"></span>
+            <span class="model-chip-text">Tarjima</span>
+          </button>
+          <button type="button" class="model-chip is-unknown" data-worker="surya" data-service="ocr" title="Matn ajratish">
+            <span class="model-dot" aria-hidden="true"></span>
+            <span class="model-chip-text">Matn ajratish</span>
+          </button>
+          <button type="button" class="model-chip is-unknown" data-worker="tts" title="Ovoz">
+            <span class="model-dot" aria-hidden="true"></span>
+            <span class="model-chip-text">Ovoz</span>
+          </button>
+          <button type="button" class="model-chip is-unknown" data-worker="embed" title="Qidiruv">
+            <span class="model-dot" aria-hidden="true"></span>
+            <span class="model-chip-text">Qidiruv</span>
+          </button>
+        </div>
+        <div class="model-health-panel model-health-panel-modal" id="model-health-panel" hidden></div>
+      </div>
+      <div class="ai-dialog-foot">
+        <div class="ai-dialog-actions">
+          <button type="button" class="btn" id="btn-models-refresh-all">Tekshirish</button>
+          <button type="button" class="btn btn-primary" id="btn-models-start-all" title="Xulosa, Tarjima, Matn ajratish, Transkripsiya, Ovoz, Qidiruv">Barchasini ishga tushirish</button>
+          <button type="button" class="btn" id="btn-models-modal-done">Yopish</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <input
+    type="file"
+    id="file-input"
+    hidden
+    webkitdirectory
+    directory
+    multiple
+  />
+  <script src="/static/js/app.js?v=20260917c"></script>
+  <script src="/static/js/ai-workspace.js?v=20260917c"></script>
+</body>
+</html>

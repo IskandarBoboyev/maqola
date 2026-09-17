@@ -1,0 +1,37 @@
+# Boshqa kompyuterda: Docker Desktop / Docker Engine o'rnating, keyin:
+#   docker compose up --build
+# Brauzer: http://localhost:8000
+#
+# Modellarni oldindan shu papkaga qo'ying (yoki birinchi marta internetda yuklang):
+#   docker compose run --rm app download
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: summarizatsiya:latest
+    container_name: summarizatsiya
+    ports:
+      - "8000:8000"
+    environment:
+      DOC_PLATFORM_HOST: "0.0.0.0"
+      DOC_BIND_HOST: "127.0.0.1"
+      DOC_USE_MODEL_SERVERS: "1"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      MODEL_CACHE_DIR: /app/models/OCR
+      TESSDATA_PREFIX: /app/models/tessdata
+    volumes:
+      - ./models:/app/models
+      - ./data:/app/data
+      - ./watched_folders:/app/watched_folders
+      # Davlat papkalari (Obyekt/…) — UI dan tanlanganda konteyner ichida ko'rinsin
+      - ./Obyekt:/app/Obyekt
+    shm_size: "2gb"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/models/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s

@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# summarizatsiya-v2 — UI + barcha lokal AI modellarni ishga tushirish.
+#
+# Foydalanish (loyihada):
+#   ai            — hammasi
+#   ai stop       — hammasi to'xtatilsin
+#   ai status     — portlar / PID
+#   ai restart    — to'xtatib qayta yoqish
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT"
+
+if [ -f .env ]; then
+  set -a
+  # shellcheck disable=SC1091
+  source .env
+  set +a
+fi
+
+export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"
+export TRANSFORMERS_OFFLINE="${TRANSFORMERS_OFFLINE:-1}"
+export DOC_USE_MODEL_SERVERS="${DOC_USE_MODEL_SERVERS:-1}"
+export DOC_PLATFORM_HOST="${DOC_PLATFORM_HOST:-0.0.0.0}"
+export DOC_PLATFORM_PORT="${DOC_PLATFORM_PORT:-8080}"
+export DOC_BIND_HOST="${DOC_BIND_HOST:-127.0.0.1}"
+export DOC_START_WORKERS=1
+export DOC_START_ALL_WORKERS=1
+# Default HTTPS — mikrofon / LAN uchun (DOC_PLATFORM_SSL=0 → HTTP)
+export DOC_PLATFORM_SSL="${DOC_PLATFORM_SSL:-1}"
+
+SCHEME="http"
+if [ "${DOC_PLATFORM_SSL}" != "0" ]; then
+  SCHEME="https"
+fi
+UI_URL="${SCHEME}://127.0.0.1:${DOC_PLATFORM_PORT}"
+if [ "$DOC_PLATFORM_HOST" != "0.0.0.0" ] && [ "$DOC_PLATFORM_HOST" != "127.0.0.1" ]; then
+  UI_URL="${SCHEME}://${DOC_PLATFORM_HOST}:${DOC_PLATFORM_PORT}"
+fi
+
+cmd="${1:-start}"
+
+status_ports() {
+  local ports=(8001 8003 8004 8005 8006 8007 8008 "$DOC_PLATFORM_PORT")
+  local names=(Gemma NLLB Surya TranslateGemma Seamless TTS Embed UI)
+  local i=0
+  echo "=== summarizatsiya-v2 holat ==="
+  for port in "${ports[@]}"; do
+    local name="${names[$i]}"
+    i=$((i + 1))
+    if command -v ss >/dev/null 2>&1; then
+      if ss -tln 2>/dev/null | grep -qE ":${port}\\s"; then
+        echo "  ✓ $name  :$port"
+      else
+        echo "  · $name  :$port  (o‘chiq)"
+      fi
+    elif command -v lsof >/dev/null 2>&1; then
+      if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
+        echo "  ✓ $name  :$port"
+      else
+        echo "  · $name  :$port  (o‘chiq)"
+      fi
+    else
+      echo "  ? $name  :$port"
+    fi
+  done
+  echo "UI: $UI_URL"
+  if [ "$SCHEME" = "https" ]; then
+    echo "  (HTTPS — birinchi marta sertifikatni qabul qiling)"
+  fi
+}
+
+case "$cmd" in
+  start|"")
+    if [ ! -x .venv/bin/python ]; then
+      echo "Xato: .venv topilmadi. Avval: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt" >&2
+      exit 1
+    fi
+    echo "AI ishga tushirilmoqda (barcha modellar + HTTPS UI)…"
+    # Host .local cuDNN OCR/ASR ni buzishi mumkin — toza muhit
+    if [ -n "${LD_LIBRARY_PATH:-}" ]; then
+      export LD_LIBRARY_PATH="$(echo "$LD_LIBRARY_PATH" | tr ':' '\n' | grep -v '.local/lib' | paste -sd: -)"
+    fi
+    bash "$ROOT/scripts/start_workers.sh" --all
+    # start_workers UI ni ham yoqadi; kafolat uchun HTTPS
+    bash "$ROOT/scripts/start_ui.sh"
+    echo
+    echo "Tayyor. UI: $UI_URL"
+    echo "To‘xtatish: ai stop"
+    ;;
+  stop)
+    bash "$ROOT/scripts/stop_workers.sh" || true
+    if command -v lsof >/dev/null 2>&1; then
+      pids=$(lsof -nP -iTCP:"${DOC_PLATFORM_PORT}" -sTCP:LISTEN -t 2>/dev/null || true)
+      if [ -n "${pids:-}" ]; then
+        echo "$pids" | xargs -r kill 2>/dev/null || true
+      fi
+    fi
+    fuser -k "${DOC_PLATFORM_PORT}/tcp" 2>/dev/null || true
+    rm -f data/ui_server.pid data/ui_server_ssl.pid
+    echo "AI to‘xtatildi."
+    ;;
+  restart)
+    "$0" stop || true
+    sleep 2
+    "$0" start
+    ;;
+  status)
+    status_ports
+    echo
+    for spec in "8001:Gemma" "8003:NLLB" "8004:Surya" "8006:Seamless" "8007:TTS" "8008:Embed"; do
+      port="${spec%%:*}"
+      name="${spec##*:}"
+      ready=$(curl -s -m 2 "http://127.0.0.1:${port}/status" 2>/dev/null | "$ROOT/.venv/bin/python" -c "import sys,json;print(json.load(sys.stdin).get('ready'))" 2>/dev/null || echo "?")
+      echo "  $name ready=$ready"
+    done
+    ui=$(curl -sk -m 2 -o /dev/null -w '%{http_code}' "$UI_URL/" 2>/dev/null || echo 000)
+    echo "  UI HTTP $ui  ($UI_URL)"
+    ;;
+  -h|--help|help)
+    echo "Foydalanish: ai [start|stop|restart|status]"
+    echo "  start (default) — UI (HTTPS) + Gemma, NLLB, Surya, Seamless, TTS, Embed"
+    echo "  stop            — barcha workerlarni to‘xtatish"
+    echo "  restart         — qayta ishga tushirish (HTTPS saqlanadi)"
+    echo "  status          — portlar + model ready"
+    ;;
+  *)
+    echo "Noma’lum buyruq: $cmd  (ai help)" >&2
+    exit 1
+    ;;
+esac
