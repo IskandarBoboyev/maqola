@@ -98,26 +98,17 @@ _ALL_GPU_WORKERS = _ASR_WORKERS | _TEXT_WORKERS | {"surya", "tts"}
 
 
 def _workers_sharing_gpu(worker_id: str) -> set[str]:
-    """Shu worker bilan bir xil CUDA_VISIBLE_DEVICES dagi boshqa workerlar."""
-    from backend.config import worker_cuda_visible_devices
+    """Shu worker bilan umumiy GPU dagi boshqa workerlar."""
+    from backend.services.worker_control import workers_sharing_gpu
 
-    mine = worker_cuda_visible_devices(worker_id)
-    if mine is None:
-        return set()
-    peers: set[str] = set()
-    for wid in _ALL_GPU_WORKERS:
-        if wid == worker_id:
-            continue
-        theirs = worker_cuda_visible_devices(wid)
-        if theirs is not None and theirs == mine:
-            peers.add(wid)
-    return peers
+    return workers_sharing_gpu(worker_id)
 
 
 def _stop_gpu_peers(worker_id: str) -> None:
     """Faqat bir xil kartadagi workerlarni to'xtatadi — boshqa GPU lar ishlayveradi."""
-    for other in _workers_sharing_gpu(worker_id):
-        _stop_worker_quietly(other)
+    from backend.services.worker_control import stop_gpu_peers
+
+    stop_gpu_peers(worker_id)
 
 
 def _start_worker_ready(worker_id: str, timeout: float = 60.0) -> bool:
@@ -125,25 +116,13 @@ def _start_worker_ready(worker_id: str, timeout: float = 60.0) -> bool:
     if not USE_MODEL_SERVERS:
         return False
     try:
-        start_worker(worker_id)
+        from backend.services.worker_control import prepare_worker_for_job
+
+        res = prepare_worker_for_job(worker_id, free_peers=False, timeout=timeout)
+        return bool(res.get("ok"))
     except Exception as exc:
         logger.debug("%s worker ni ko'tarib bo'lmadi: %s", worker_id, exc)
         return False
-
-    from backend.services.model_health import probe_worker
-
-    spec = worker_spec(worker_id)
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            probe = probe_worker(spec)
-            if probe.get("ready") or probe.get("listening"):
-                return True
-        except Exception:
-            pass
-        time.sleep(0.5)
-    logger.warning("%s worker %.0fs ichida javob bermadi", worker_id, timeout)
-    return False
 
 
 def _start_text_worker(worker_id: str) -> None:
@@ -168,6 +147,10 @@ def _stop_worker_quietly(worker_id: str) -> None:
         logger.info("%s worker to'xtatildi — videokarta bo'shatildi", worker_id)
 
 
+class PipelineCancelled(Exception):
+    """Foydalanuvchi jarayonni to‘xtatdi."""
+
+
 class DocumentPipeline:
     """
     Bir oqimli ishlovchi.
@@ -179,6 +162,44 @@ class DocumentPipeline:
         self._busy = threading.Lock()
         self._notify: NotifyFn | None = None
         self._asr_fatal_pause: str | None = None
+        self._stop = threading.Event()
+        self._abandoned: set[int] = set()
+        self._current_id: int | None = None
+        self._current_path: Path | None = None
+
+    def request_stop(self) -> dict:
+        """Navbatdagi fayllarni to‘xtatadi. Joriy bosqich tugashi bilan ish ham to‘xtaydi."""
+        from backend.database import cancel_pending_documents
+
+        self._stop.set()
+        stopped_ids = cancel_pending_documents("To‘xtatildi")
+        for doc_id in stopped_ids:
+            fresh = get_document(doc_id)
+            if fresh:
+                self._emit("document_updated", fresh)
+        try:
+            from backend.services.lan_browse import pause_lan_sync
+
+            pause_lan_sync()
+        except Exception:
+            logger.exception("LAN sinxron to‘xtamadi")
+        self._emit("queue_status", queue_counts())
+        return {
+            "stopped_pending": len(stopped_ids),
+            "stop_requested": True,
+        }
+
+    def abandon(self, doc_id: int) -> None:
+        """O‘chirilgan hujjatning joriy ishini keyingi bosqichda to‘xtatadi."""
+        self._abandoned.add(int(doc_id))
+
+    def _raise_if_stopped(self) -> None:
+        if self._current_id is not None and self._current_id in self._abandoned:
+            raise PipelineCancelled("Fayl o‘chirildi")
+        if self._current_path is not None and not self._current_path.is_file():
+            raise PipelineCancelled("Fayl o‘chirildi")
+        if self._stop.is_set():
+            raise PipelineCancelled("To‘xtatildi")
 
     def set_notify(self, callback: NotifyFn | None) -> None:
         """UI ga hodisa yuborish funksiyasini bog'laydi."""
@@ -247,6 +268,9 @@ class DocumentPipeline:
         except Exception:
             logger.exception("stale processing reclaim xatosi")
 
+        if self._stop.is_set():
+            self._stop.clear()
+            return False
         pending = list_pending_documents()
         if not pending:
             return False
@@ -288,17 +312,20 @@ class DocumentPipeline:
 
             path = Path(str(doc.get("filepath") or ""))
             is_media = path.suffix.lower() in AUDIO_EXTENSIONS | VIDEO_EXTENSIONS
-
-            update_document(
-                doc_id,
-                status="processing",
-                pipeline_stage="extract",
-                error_message="",
-            )
-            self._emit("document_updated", get_document(doc_id))
-            self._emit("queue_status", queue_counts())
+            self._current_id = doc_id
+            self._current_path = path
 
             try:
+                self._raise_if_stopped()
+                update_document(
+                    doc_id,
+                    status="processing",
+                    pipeline_stage="extract",
+                    error_message="",
+                )
+                self._emit("document_updated", get_document(doc_id))
+                self._emit("queue_status", queue_counts())
+                self._raise_if_stopped()
                 result = self._run(
                     doc,
                     summary_key,
@@ -320,6 +347,16 @@ class DocumentPipeline:
                 )
                 self._asr_fatal_pause = None
                 logger.info("Tayyor: %s", doc.get("filename"))
+            except PipelineCancelled as exc:
+                msg = str(exc).strip() or "To‘xtatildi"
+                logger.info("%s: %s", msg, doc.get("filename"))
+                if get_document(doc_id) is not None:
+                    update_document(
+                        doc_id,
+                        status="error",
+                        pipeline_stage="error",
+                        error_message=msg,
+                    )
             except Exception as exc:
                 logger.exception("Qayta ishlash xatosi (%s): %s", doc.get("filename"), exc)
                 err_msg = str(exc)[:2000]
@@ -335,6 +372,9 @@ class DocumentPipeline:
                     # Keyingi reprocess / yangi urinish uchun pauzani ochiq qoldirmaymiz
                     self._asr_fatal_pause = None
             finally:
+                self._current_id = None
+                self._current_path = None
+                self._abandoned.discard(doc_id)
                 empty_accelerator_cache()
 
             fresh = get_document(doc_id)
@@ -361,6 +401,7 @@ class DocumentPipeline:
         Returns:
             Bazaga yoziladigan maydonlar (status siz).
         """
+        self._raise_if_stopped()
         path = Path(doc["filepath"])
         if not path.is_file():
             raise FileNotFoundError(f"Fayl yo'qolgan: {path}")
@@ -450,6 +491,7 @@ class DocumentPipeline:
         model_used = ""
 
         if original.strip():
+            self._raise_if_stopped()
             summary = self._finalize_summary(
                 self._summarize(
                     original,
@@ -468,6 +510,7 @@ class DocumentPipeline:
                 pipeline_stage="translate",
             )
             self._emit("document_updated", get_document(int(doc["id"])))
+            self._raise_if_stopped()
             translation = self._translate_document(
                 original,
                 country=str(doc.get("country") or ""),
@@ -479,6 +522,23 @@ class DocumentPipeline:
                 ),
                 api_model=translate_api_model,
             )
+            # Kirill asl matnni xulosalash yil-so'z va voqeani buzadi.
+            # Tayyor o'zbek tarjimadan qayta yoziladi.
+            if looks_like_cyrillic(original) and (translation or "").strip():
+                summary = self._finalize_summary(
+                    self._summarize(
+                        translation,
+                        summary_key,
+                        quant,
+                        api_model=summary_api_model,
+                        country=str(doc.get("country") or ""),
+                    ),
+                    country=str(doc.get("country") or ""),
+                    translate_key=translate_key,
+                    translate_api_model=translate_api_model,
+                )
+                update_document(int(doc["id"]), summary=summary)
+                self._emit("document_updated", get_document(int(doc["id"])))
             model_used = (
                 f"{asr_used} + {summary_key} + {translate_key}"
                 if is_media
@@ -721,20 +781,22 @@ class DocumentPipeline:
         units = iter_document_units(text, TRANSLATE_CHUNK_CHARS)
         if not units:
             return ""
-        done = [
-            (
-                self._translate_unit(
-                    chunk,
-                    src_lang=src_lang,
-                    country=country,
-                    translate_key=translate_key,
-                    api_model=api_model,
+        done = []
+        for chunk, sep in units:
+            self._raise_if_stopped()
+            done.append(
+                (
+                    self._translate_unit(
+                        chunk,
+                        src_lang=src_lang,
+                        country=country,
+                        translate_key=translate_key,
+                        api_model=api_model,
+                    )
+                    or chunk,
+                    sep,
                 )
-                or chunk,
-                sep,
             )
-            for chunk, sep in units
-        ]
         return join_document_units(done)
 
     def _translate_unit(

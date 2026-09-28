@@ -246,6 +246,8 @@
         ? `Navbat: ${q.pending || 0} kutmoqda / ${q.processing || 0} ishlanmoqda`
         : `Jami: ${q.total || 0}`;
       pillQueue.classList.toggle("pill-busy", pending > 0);
+      const stopBtn = $("btn-stop-queue");
+      if (stopBtn) stopBtn.hidden = pending <= 0;
     }
     if (data.workers) renderWorkers(data.workers);
     else {
@@ -799,6 +801,12 @@
         </li>`;
       })
       .join("");
+    const resume = state.resumeWatch
+      ? `<li><button type="button" class="btn btn-tiny btn-primary" data-resume-watch="1">«${escapeHtml(
+          state.resumeWatch.name || "Papka"
+        )}» kuzatuvini davom ettirish</button></li>`
+      : "";
+    list.innerHTML = resume + list.innerHTML;
     const n = Object.keys(byCountry).length;
     const filesValue = $("files-value");
     if (filesValue) filesValue.textContent = n ? `${n} / 6 davlat` : "Davlat bo‘yicha tanlang";
@@ -2778,10 +2786,12 @@
             ? "is-pdf"
             : "";
 
-    const processing =
-      doc.status === "processing"
-        ? `<div class="processing-row"><span class="spinner"></span> Model ishlamoqda…</div>`
-        : "";
+    const busy = doc.status === "processing" || doc.status === "pending";
+    const processing = busy
+      ? `<div class="processing-row"><span class="spinner"></span> ${
+          doc.status === "processing" ? "Model ishlamoqda…" : "Navbatda."
+        } <button type="button" class="btn btn-tiny btn-stop" data-stop-queue="1">To‘xtatish</button></div>`
+      : "";
 
     const err = doc.status === "error" && doc.error_message
       ? `<div class="err-box">${escapeHtml(doc.error_message)}</div>`
@@ -3252,6 +3262,46 @@
     }
   }
 
+  function folderDisplayName(path) {
+    const parts = String(path || "")
+      .replace(/\\/g, "/")
+      .split("/")
+      .filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : String(path || "");
+  }
+
+  function confirmFolderChoice(name, path) {
+    return new Promise((resolve) => {
+      const modal = $("confirm-folder-modal");
+      const nameEl = $("confirm-folder-name");
+      const pathEl = $("confirm-folder-path");
+      const yes = $("confirm-folder-yes");
+      const no = $("confirm-folder-no");
+      if (!modal || !yes || !no) {
+        resolve(window.confirm(`Siz shunday papka tanladingiz:\n${name}\n${path}`));
+        return;
+      }
+      if (nameEl) nameEl.textContent = name || path;
+      if (pathEl) pathEl.textContent = path || "";
+      modal.hidden = false;
+      const finish = (ok) => {
+        modal.hidden = true;
+        yes.removeEventListener("click", onYes);
+        no.removeEventListener("click", onNo);
+        modal.removeEventListener("click", onBackdrop);
+        resolve(ok);
+      };
+      const onYes = () => finish(true);
+      const onNo = () => finish(false);
+      const onBackdrop = (e) => {
+        if (e.target === modal) finish(false);
+      };
+      yes.addEventListener("click", onYes);
+      no.addEventListener("click", onNo);
+      modal.addEventListener("click", onBackdrop);
+    });
+  }
+
   async function addWatchPath(raw) {
     const path = (raw || "").trim();
     const country = pickerState.country || state.country;
@@ -3263,6 +3313,8 @@
       alert("Avval davlatni tanlang.");
       return;
     }
+    const accepted = await confirmFolderChoice(folderDisplayName(path), path);
+    if (!accepted) return;
     if (pickerState.selecting) return;
     pickerState.selecting = true;
     const useBtn = $("btn-use-folder");
@@ -3342,16 +3394,201 @@
     }
   }
 
+  async function collectLocalDirectory(handle, prefix, out) {
+    for await (const [name, child] of handle.entries()) {
+      if (name.startsWith(".")) continue;
+      const rel = prefix ? `${prefix}/${name}` : name;
+      if (child.kind === "file") {
+        try {
+          const file = await child.getFile();
+          out.push({ file, relativePath: rel });
+        } catch (err) {
+          console.error(err);
+        }
+      } else if (child.kind === "directory") {
+        await collectLocalDirectory(child, rel, out);
+      }
+    }
+  }
+
+  let clientFolderWatch = null;
+
+  function stopClientFolderWatch() {
+    if (clientFolderWatch && clientFolderWatch.timer) clearInterval(clientFolderWatch.timer);
+    clientFolderWatch = null;
+  }
+
+  function watchStore() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open("summarizatsiya-client-watch", 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains("watch")) req.result.createObjectStore("watch");
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function saveClientWatch(handle, country) {
+    const db = await watchStore();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("watch", "readwrite");
+      tx.objectStore("watch").put({ handle, country, name: handle.name || "" }, "current");
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  }
+
+  async function loadSavedClientWatch() {
+    const db = await watchStore();
+    const row = await new Promise((resolve, reject) => {
+      const tx = db.transaction("watch", "readonly");
+      const req = tx.objectStore("watch").get("current");
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return row;
+  }
+
+  async function resumeSavedClientWatch() {
+    let saved = null;
+    try {
+      saved = await loadSavedClientWatch();
+    } catch (_) {
+      return;
+    }
+    if (!saved || !saved.handle) return;
+    let perm = "granted";
+    try {
+      if (saved.handle.queryPermission) perm = await saved.handle.queryPermission({ mode: "read" });
+    } catch (_) {
+      perm = "prompt";
+    }
+    if (perm === "granted") {
+      startClientWatchLoop(saved.handle, saved.country);
+      return;
+    }
+    state.resumeWatch = saved;
+    renderCountryFiles();
+  }
+
+  async function continueSavedClientWatch() {
+    const saved = state.resumeWatch;
+    if (!saved || !saved.handle || !saved.handle.requestPermission) return;
+    let perm = "prompt";
+    try {
+      perm = await saved.handle.requestPermission({ mode: "read" });
+    } catch (_) {
+      return;
+    }
+    if (perm !== "granted") return;
+    state.resumeWatch = null;
+    startClientWatchLoop(saved.handle, saved.country);
+    renderCountryFiles();
+    toast(`${saved.name || "Papka"} yana kuzatiladi`, "ok");
+  }
+
+  function startClientWatchLoop(handle, country) {
+    stopClientFolderWatch();
+    clientFolderWatch = {
+      handle,
+      seen: new Map(),
+      country: country || pickerState.country || state.country,
+      busy: false,
+      registered: false,
+      timer: null,
+    };
+    const tick = () => {
+      pushClientFolder().catch((err) => console.error(err));
+    };
+    tick();
+    clientFolderWatch.timer = setInterval(tick, 4000);
+  }
+
+  async function pushClientFolder() {
+    const watch = clientFolderWatch;
+    if (!watch || watch.busy) return false;
+    watch.busy = true;
+    try {
+      const found = [];
+      await collectLocalDirectory(watch.handle, watch.handle.name || "papka", found);
+      const batch = [];
+      const sigs = [];
+      for (const item of found) {
+        if (!isSupportedBrowserFile(item.file)) continue;
+        const sig = `${item.file.size}:${item.file.lastModified || 0}`;
+        if (watch.seen.get(item.relativePath) === sig) continue;
+        batch.push(item);
+        sigs.push([item.relativePath, sig]);
+      }
+      const folderName = watch.handle.name || "papka";
+      if (!batch.length) {
+        if (!watch.registered) {
+          const ok = await uploadPickedFolder([], {
+            skipConfirm: true,
+            allowEmpty: true,
+            folderName,
+            country: watch.country,
+          });
+          watch.registered = Boolean(ok);
+        }
+        return watch.registered;
+      }
+      const ok = await uploadPickedFolder(batch, {
+        skipConfirm: true,
+        allowEmpty: true,
+        folderName,
+        country: watch.country,
+      });
+      if (ok) {
+        sigs.forEach(([key, sig]) => watch.seen.set(key, sig));
+        watch.registered = true;
+      }
+      return Boolean(ok);
+    } finally {
+      watch.busy = false;
+    }
+  }
+
+  async function beginClientWatch(handle) {
+    const name = (handle && handle.name) || "papka";
+    const accepted = await confirmFolderChoice(name, `Shu kompyuter · ${name}`);
+    if (!accepted) return;
+    const country = pickerState.country || state.country;
+    startClientWatchLoop(handle, country);
+    saveClientWatch(handle, country).catch(() => {});
+    toast(`${name} kuzatiladi. Shu sahifa ochiq tursa yangi fayllar ham olinadi.`, "ok");
+  }
+
   function openNativePicker(country) {
     pickerState.country = country || state.country;
     setDropdownOpen("dd-files", false);
+    // Oynadagi modal OS papka dialogini to‘sib qo‘yishi mumkin
+    setPickerOpen(false);
+    if (typeof window.showDirectoryPicker === "function") {
+      window
+        .showDirectoryPicker({ mode: "read", id: "summarizatsiya-watch" })
+        .then((handle) => beginClientWatch(handle))
+        .catch((err) => {
+          if (err && err.name === "AbortError") return;
+          const input = $("file-input");
+          if (!input) {
+            alert("Shu kompyuterdan papka ochilmadi. Tugmani qayta bosing.");
+            return;
+          }
+          input.value = "";
+          input.click();
+        });
+      return;
+    }
     const input = $("file-input");
     if (!input) {
-      alert("Papka tanlash maydoni topilmadi.");
+      alert("Shu kompyuterdan papka tanlab bo‘lmadi.");
       return;
     }
     input.value = "";
-    // webkitdirectory — OS papka dialogi (Chrome/Edge/Firefox)
     input.setAttribute("webkitdirectory", "");
     input.setAttribute("directory", "");
     input.multiple = true;
@@ -3371,28 +3608,53 @@
     ].includes(ext);
   }
 
-  async function uploadPickedFolder(fileList) {
-    const country = pickerState.country || state.country;
-    const files = Array.from(fileList || []).filter(isSupportedBrowserFile);
+  function pickedFileEntry(item) {
+    if (item && item.file) {
+      return {
+        file: item.file,
+        rel: item.relativePath || item.file.webkitRelativePath || item.file.name,
+      };
+    }
+    return { file: item, rel: (item && (item.webkitRelativePath || item.name)) || "" };
+  }
+
+  async function uploadPickedFolder(fileList, options) {
+    const opts = options || {};
+    const country = opts.country || pickerState.country || state.country;
+    const entries = Array.from(fileList || [])
+      .map(pickedFileEntry)
+      .filter((entry) => entry.file && isSupportedBrowserFile(entry.file));
     if (!country) {
       alert("Avval davlatni tanlang.");
-      return;
+      return false;
     }
-    if (!files.length) {
+    if (!entries.length && !opts.allowEmpty) {
       alert("Papkada qo‘llab-quvvatlanadigan fayl yo‘q (PDF, Word, rasm, audio…).");
-      return;
+      return false;
     }
-    if (files.length > 800) {
+    if (entries.length > 800) {
       alert("Juda ko‘p fayl (800 dan ortiq). Kichikroq papka tanlang.");
-      return;
+      return false;
+    }
+    const sampleRel = (entries[0] && (entries[0].rel || entries[0].file.name)) || opts.folderName || "";
+    const folderName =
+      opts.folderName ||
+      sampleRel.split(/[/\\]/).filter(Boolean)[0] ||
+      folderDisplayName(sampleRel);
+    if (!opts.skipConfirm) {
+      const accepted = await confirmFolderChoice(
+        folderName,
+        `${folderName} · ${entries.length} ta fayl (shu kompyuterdan)`
+      );
+      if (!accepted) return false;
     }
     const body = new FormData();
     body.append("country", country);
-    files.forEach((file) => {
-      const rel = file.webkitRelativePath || file.name;
-      body.append("files", file, rel);
+    body.append("folder_name", folderName);
+    entries.forEach((entry) => {
+      body.append("files", entry.file, entry.rel || entry.file.name);
     });
-    toast(`Papka yuklanmoqda (${files.length} fayl)…`, "warn");
+    if (entries.length) toast(`Papka yuklanmoqda (${entries.length} fayl)…`, "warn");
     try {
       const res = await fetch("/api/upload/folder", { method: "POST", body });
       if (!res.ok) {
@@ -3412,10 +3674,14 @@
       resetPipelineFeed();
       loadHomePage().catch(() => {});
       loadCountryStats().catch(() => {});
-      const n = data.uploaded || files.length;
-      toast(`${countryLabel(country)} — papka yuklandi (${n} fayl), kuzatiladi`, "ok");
+      const n = data.uploaded || entries.length;
+      if (!opts.skipConfirm || n) {
+        toast(`${countryLabel(country)} — papka kuzatiladi (${n} fayl)`, "ok");
+      }
+      return data;
     } catch (err) {
       alert(err.message || "Papka yuklanmadi.");
+      return false;
     }
   }
 
@@ -3592,6 +3858,26 @@
     if (btn) setView(btn.getAttribute("data-view"));
   });
 
+  async function stopQueue() {
+    const btn = $("btn-stop-queue");
+    if (btn) btn.disabled = true;
+    try {
+      const data = await api("/api/queue/stop", { method: "POST" });
+      toast(data.message || "Jarayon to‘xtatildi", "ok");
+      resetPipelineFeed();
+      loadHomePage().catch(() => {});
+      loadCountryStats().catch(() => {});
+    } catch (err) {
+      toast((err && err.message) || "To‘xtatilmadi", "err");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  bind("btn-stop-queue", "click", () => {
+    stopQueue();
+  });
+
   bind("btn-flow-refresh", "click", () => {
     const btn = $("btn-flow-refresh");
     if (btn) {
@@ -3661,7 +3947,19 @@
     try {
       const res = await api("/api/chat", {
         method: "POST",
-        body: JSON.stringify({ message: text, country: state.country }),
+        body: JSON.stringify({
+          message: text,
+          country: state.country,
+          // Joriy xabardan oldingi suhbat — qisqa follow-up qidiruvi uchun
+          history: chatHistory(state.country)
+            .slice(0, -1)
+            .slice(-6)
+            .map((m) => ({
+              role: m.role === "bot" || m.role === "assistant" ? "assistant" : "user",
+              content: String(m.text || m.content || ""),
+            }))
+            .filter((m) => m.content.trim()),
+        }),
       });
       const names = [...new Set((res.sources || []).map((s) => s.filename).filter(Boolean))];
       const src = names.length
@@ -3936,6 +4234,13 @@
       e.preventDefault();
       e.stopPropagation();
       setAiModalOpen(true, card.getAttribute("data-ai-service"), card.getAttribute("data-ai-country"));
+      return;
+    }
+    const resumeWatch = e.target.closest("button[data-resume-watch]");
+    if (resumeWatch) {
+      e.preventDefault();
+      e.stopPropagation();
+      continueSavedClientWatch().catch((err) => alert(err.message));
       return;
     }
     const unwatch = e.target.closest("button[data-unwatch]");
@@ -4513,6 +4818,13 @@
   }
 
   on(feed, "click", async (e) => {
+    const stopJob = e.target.closest("[data-stop-queue]");
+    if (stopJob) {
+      e.preventDefault();
+      e.stopPropagation();
+      stopQueue();
+      return;
+    }
     const speak = e.target.closest("[data-speak]");
     if (speak) {
       e.preventDefault();
@@ -4653,6 +4965,7 @@
     await Promise.all([statusP, loadPage(), loadHomePage(), loadCountryStats()]);
     probeCountryConnections();
     refreshFolders().catch(() => {});
+    resumeSavedClientWatch().catch(() => {});
     connectWs();
     setInterval(pollUpdates, 12000);
     requestAnimationFrame(() => updateHomeSignals());

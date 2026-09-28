@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import errno
 import logging
+import os
 import threading
 from pathlib import Path
 from typing import Callable
@@ -31,6 +32,8 @@ from backend.database import (
     delete_folder,
     file_sha256,
     find_registered_document,
+    get_connection,
+    get_document,
     get_folder_paths,
     list_folders,
     normalize_filepath,
@@ -106,6 +109,15 @@ def _subdir_count_capped(root: Path, limit: int) -> int:
     except OSError:
         return limit
     return count
+
+
+def _path_inside(path: Path, root: Path) -> bool:
+    """path faqat tanlangan papka ichida ekanini tekshiradi."""
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
 
 
 def _should_watch_recursive(path: Path) -> bool:
@@ -187,6 +199,8 @@ class WatcherService:
         self._on_enqueued: Callable[[dict], None] | None = None
         # path -> (size, mtime) — LAN sync tugaguncha kutish
         self._size_seen: dict[str, tuple[int, float]] = {}
+        # Foydalanuvchi o‘chirgan yo‘l qayta navbatga tushmasin
+        self._ignored: dict[str, tuple[int, float, float]] = {}
 
     def set_enqueue_callback(self, callback: Callable[[dict], None] | None) -> None:
         """
@@ -330,10 +344,48 @@ class WatcherService:
             return 0
         count = 0
         try:
-            for item in root.rglob("*"):
-                if item.is_dir() and item.name in SKIP_SCAN_DIR_NAMES:
+            root_dev = root.stat().st_dev
+            root_real = root.resolve()
+        except OSError as exc:
+            logger.warning("Skaner xatosi (%s): %s", root, exc)
+            return 0
+        try:
+            for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+                current = Path(dirpath)
+                try:
+                    if current.is_symlink() or current.stat().st_dev != root_dev:
+                        dirnames[:] = []
+                        continue
+                    if not _path_inside(current.resolve(), root_real):
+                        dirnames[:] = []
+                        continue
+                except OSError:
+                    dirnames[:] = []
                     continue
-                if item.is_file() and _is_candidate(item):
+                kept: list[str] = []
+                for dirname in dirnames:
+                    if dirname in SKIP_SCAN_DIR_NAMES or dirname.startswith("."):
+                        continue
+                    child = current / dirname
+                    try:
+                        # Boshqa disk/ulashuv yoki havola — yonidagi tarmoq papkasi emas
+                        if child.is_symlink() or child.stat().st_dev != root_dev:
+                            continue
+                        if not _path_inside(child.resolve(), root_real):
+                            continue
+                    except OSError:
+                        continue
+                    kept.append(dirname)
+                dirnames[:] = kept
+                for filename in filenames:
+                    item = current / filename
+                    if not _is_candidate(item):
+                        continue
+                    try:
+                        if item.is_symlink() and not _path_inside(item.resolve(), root_real):
+                            continue
+                    except OSError:
+                        continue
                     if self.enqueue_file(item, country=country):
                         count += 1
         except OSError as exc:
@@ -356,6 +408,9 @@ class WatcherService:
             # LAN sync / yozilayotgan fayl — 0 bayt yoki hali o'sayotgan bo'lsa kutamiz
             if int(stat.st_size) <= 0:
                 logger.debug("Navbatga olinmadi (bo'sh fayl): %s", path.name)
+                return False
+            if self._is_ignored(path, stat):
+                logger.info("Navbatga olinmadi (o‘chirilgan): %s", path.name)
                 return False
             if not self._file_stable(path, stat):
                 logger.debug("Navbatga olinmadi (hali yozilmoqda): %s", path.name)
@@ -393,6 +448,63 @@ class WatcherService:
         except Exception as exc:
             logger.warning("Faylni navbatga olishda xato (%s): %s", path, exc)
             return False
+
+    def _drop_missing_sources(self) -> None:
+        """Kuzatuv papkasidan o‘chirilgan faylning navbatini to‘xtatadi."""
+        from backend.database import update_document
+        from backend.pipeline import pipeline
+
+        roots = [Path(p).resolve() for p in get_folder_paths()]
+        if not roots:
+            return
+        with get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, filepath, status FROM documents
+                WHERE status IN ('pending', 'processing')
+                """
+            ).fetchall()
+        for row in rows:
+            raw = str(row["filepath"] or "")
+            path = Path(raw)
+            try:
+                resolved = path.resolve()
+            except OSError:
+                resolved = path
+            if not any(resolved == root or root in resolved.parents for root in roots):
+                continue
+            if path.is_file():
+                continue
+            doc_id = int(row["id"])
+            pipeline.abandon(doc_id)
+            if str(row["status"]) == "pending" and get_document(doc_id) is not None:
+                update_document(
+                    doc_id,
+                    status="error",
+                    pipeline_stage="error",
+                    error_message="Fayl o‘chirildi",
+                )
+
+    def ignore_deleted(self, path: str, size: int = 0, mtime: float = 0.0) -> None:
+        """Shu faylni kuzatuv qayta navbatga qo‘ymasın."""
+        import time as _time
+
+        key = str(Path(normalize_filepath(path) or path))
+        self._ignored[key] = (int(size), float(mtime), _time.monotonic())
+
+    def _is_ignored(self, path: Path, stat) -> bool:
+        import time as _time
+
+        rec = self._ignored.get(str(path))
+        if rec is None:
+            return False
+        size, mtime, marked = rec
+        age = _time.monotonic() - marked
+        same = int(stat.st_size) == size and abs(float(stat.st_mtime) - mtime) < 1.5
+        if age < 120 or same:
+            return True
+        self._ignored.pop(str(path), None)
+        return False
 
     def _file_stable(self, path: Path, stat=None) -> bool:
         """
@@ -432,6 +544,7 @@ class WatcherService:
         def _loop() -> None:
             while not self._poll_stop.wait(interval):
                 try:
+                    self._drop_missing_sources()
                     self.scan_all()
                 except Exception:
                     logger.exception("Polling skaner xatosi")

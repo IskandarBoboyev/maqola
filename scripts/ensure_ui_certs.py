@@ -62,7 +62,7 @@ def _local_ips() -> list[str]:
     for ip in _extra_ips_from_env():
         ips.add(ip)
     # Doimiy local/ofis IP — tarmoq hali ulanmagan bo‘lsa ham sertifikatda bo‘lsin
-    ips.add("10.0.60.10")
+    ips.add("10.0.0.42")
     ips.add("192.168.1.73")
     return sorted(ips)
 

@@ -21,6 +21,7 @@ from backend.config import (
     EMBED_MODEL_KEY,
     RAG_CANDIDATES,
     RAG_CHUNK_CHARS,
+    RAG_MIN_COSINE,
     RAG_RRF_K,
     RAG_TOP_K,
     embed_model_ready,
@@ -29,6 +30,7 @@ from backend.database import (
     chunks_without_vectors,
     get_document,
     get_rag_chunks_by_ids,
+    list_rag_documents,
     load_rag_vectors,
     rag_stats,
     replace_rag_chunks,
@@ -220,8 +222,18 @@ def _vector_matrix(country: str | None):
     return kept_ids, matrix
 
 
-def vector_search(question: str, limit: int, country: str | None = None) -> list[int]:
-    """Ma'no bo'yicha eng yaqin bo'lak id lari (yaqindan uzoqqa)."""
+def vector_search(
+    question: str,
+    limit: int,
+    country: str | None = None,
+    *,
+    min_score: float | None = None,
+) -> list[int]:
+    """Ma'no bo'yicha eng yaqin bo'lak id lari (yaqindan uzoqqa).
+
+    min_score: cosine past bo'lsa — zaif (savolga aloqasiz) parchalar
+    tushib qoladi; LLM ularni «to'ldirish» uchun ishlatmasin.
+    """
     if not _embed_available():
         return []
     ids, matrix = _vector_matrix(country)
@@ -241,12 +253,27 @@ def vector_search(question: str, limit: int, country: str | None = None) -> list
     if not query:
         return []
 
+    threshold = RAG_MIN_COSINE if min_score is None else float(min_score)
     # Vektorlar normallashtirilgan — skalyar ko'paytma cosine ga teng
     scores = matrix @ np.asarray(query[0], dtype="float32")
-    top = min(limit, scores.shape[0])
-    best = np.argpartition(-scores, top - 1)[:top]
-    best = best[np.argsort(-scores[best])]
-    return [ids[i] for i in best]
+    order = np.argsort(-scores)
+    if not len(order):
+        return []
+    best = float(scores[int(order[0])])
+    # Eng yaxshi ham past bo'lsa — savol bazaga mos emas
+    if best < threshold:
+        return []
+    # Faqat eng yaxshiga yaqin parchalar
+    margin = 0.06
+    picked: list[int] = []
+    for i in order:
+        sc = float(scores[i])
+        if sc < threshold or sc < best - margin:
+            break
+        picked.append(ids[int(i)])
+        if len(picked) >= limit:
+            break
+    return picked
 
 
 def _fuse(ranked_lists: list[list[int]], limit: int) -> list[int]:
@@ -260,55 +287,261 @@ def _fuse(ranked_lists: list[list[int]], limit: int) -> list[int]:
 
 
 def retrieve(question: str, limit: int | None = None, country: str | None = None) -> list[dict]:
-    """Savolga mos RAG bo'laklari: kalit so'z va ma'no qidiruvi birlashtirilgan."""
+    """Savolga mos RAG bo'laklari: kalit so'z va ma'no qidiruvi birlashtirilgan.
+
+    Semantik hitlar RAG_MIN_COSINE dan past bo'lsa tashlanadi. Natija bo'sh
+    bo'lsa chat «topilmadi» deb javob beradi — zaif kontekst bilan
+    gallyutsinatsiya qilmaslik uchun.
+    """
     top_k = limit or RAG_TOP_K
     # Birinchi qatlamda ko'proq nomzod — keyin asl/tarjima xulosadan ustun turadi
     pool = max(top_k * 2, top_k)
     keyword = search_rag_chunks(question, limit=RAG_CANDIDATES, country=country)
     semantic = vector_search(question, RAG_CANDIDATES, country=country)
     if not semantic:
-        return _prefer_full_text(keyword, top_k)
+        return _rerank_hits(keyword, question, top_k)
 
     keyword_ids = [int(hit["id"]) for hit in keyword if hit.get("id") is not None]
-    order = _fuse([keyword_ids, semantic], pool)
+    # Faqat yetarli kuchli semantik + kalit so'z; zaif vektorlar chiqarib tashlanadi
+    order = _fuse([keyword_ids, semantic], pool) if keyword_ids else list(semantic)[:pool]
     if not order:
-        return _prefer_full_text(keyword, top_k)
+        return _rerank_hits(keyword, question, top_k)
 
     by_id = {int(hit["id"]): hit for hit in keyword if hit.get("id") is not None}
     missing = [cid for cid in order if cid not in by_id]
     for hit in get_rag_chunks_by_ids(missing):
         by_id[int(hit["id"])] = hit
     fused = [by_id[cid] for cid in order if cid in by_id]
-    return _prefer_full_text(fused, top_k)
+    return _rerank_hits(fused, question, top_k)
 
 
-def _prefer_full_text(hits: list[dict], limit: int) -> list[dict]:
-    """Asl/transkripsiya/tarjima bo'laklarini xulosadan oldin qo'yadi."""
-    if limit <= 0 or not hits:
-        return []
-    primary: list[dict] = []
-    summary: list[dict] = []
-    for hit in hits:
-        src = str(hit.get("source") or "").lower()
-        if src == "summary":
-            summary.append(hit)
-        else:
-            primary.append(hit)
-    out = primary[:limit]
-    if len(out) < limit:
-        out.extend(summary[: limit - len(out)])
+def _query_tokens(question: str) -> list[str]:
+    import re
+
+    stop = {
+        "nima", "qanday", "qayerda", "qachon", "kim", "nega", "uchun", "bilan",
+        "bo'yicha", "boyicha", "haqida", "deb", "bu", "shu", "va", "yoki", "ham",
+        "the", "what", "how", "when", "where", "who", "why", "about", "with",
+        "что", "как", "где", "когда", "кто", "почему", "это", "для", "про",
+        "o'sha", "osha", "oʻsha", "shunda", "edi", "ekan", "bo'lish", "bolish",
+    }
+    tokens = re.findall(r"[\w\u0400-\u04FF'-ʻʼʼ]+", question or "", flags=re.UNICODE)
+    out: list[str] = []
+    for t in tokens:
+        nt = _norm_text(t).strip("?.!,;:\"«»")
+        if len(nt) < 3:
+            continue
+        if nt in stop:
+            continue
+        out.append(nt)
     return out
 
 
-def build_context(hits: list[dict]) -> str:
-    """LLM ga beriladigan KONTEKST satri."""
+def _norm_text(text: str) -> str:
+    """O'zbek apostroflari / registr — solishtirish uchun."""
+    s = (text or "").casefold()
+    for a, b in (("ʻ", "'"), ("ʼ", "'"), ("'", "'"), ("`", "'"), ("'", "'")):
+        s = s.replace(a, b)
+    return s
+
+
+def _lexical_overlap(content: str, tokens: list[str]) -> float:
+    """Savol tokenlari bo'lakda nechta uchraydi — yillar qo'shimcha ball oladi."""
+    if not tokens:
+        return 0.0
+    text = _norm_text(content)
+    score = 0.0
+    for tok in tokens:
+        t = _norm_text(tok)
+        if not t:
+            continue
+        if t in text:
+            score += 2.0 if (tok.isdigit() and len(tok) == 4) else 1.0
+            continue
+        # Qisqa ildiz: istadilar ≈ istashardi
+        if len(t) >= 5 and t[:5] in text:
+            score += 0.6
+    return score
+
+
+def _split_sentences(text: str) -> list[str]:
+    import re
+
+    raw = (text or "").replace("\n", " ").strip()
+    if not raw:
+        return []
+    parts = re.split(r"(?<=[.!?…])\s+|\s*;\s*", raw)
+    out: list[str] = []
+    for p in parts:
+        s = " ".join(p.split()).strip(" \t-—")
+        if len(s) >= 20:
+            out.append(s)
+    return out or ([raw] if len(raw) >= 20 else [])
+
+
+def focused_sentences(hits: list[dict], question: str, limit: int = 4) -> list[str]:
+    """Savolga eng mos jumlalarni ball bo'yicha tanlaydi."""
+    tokens = _query_tokens(question)
+    if not tokens or not hits:
+        return []
+    scored: list[tuple[float, str]] = []
+    seen: set[str] = set()
+    for hit in hits:
+        src = str(hit.get("source") or "").lower()
+        # Asl matn afzal; xulosa zaifroq
+        src_w = {"original": 1.0, "transcription": 0.9, "translation": 0.55, "summary": 0.35}.get(
+            src, 0.5
+        )
+        for sent in _split_sentences(str(hit.get("content") or "")):
+            key = _norm_text(sent)
+            if key in seen:
+                continue
+            seen.add(key)
+            lex = _lexical_overlap(sent, tokens)
+            if lex <= 0:
+                continue
+            scored.append((lex * src_w, sent))
+    scored.sort(key=lambda x: -x[0])
+    return [s for _, s in scored[:limit]]
+
+
+def _stem_tokens(text: str) -> set[str]:
+    out: set[str] = set()
+    for tok in _query_tokens(text):
+        t = _norm_text(tok)
+        if len(t) >= 5:
+            out.add(t[:5])
+    return out
+
+
+def extractive_answer(hits: list[dict], question: str) -> str | None:
+    """Savolga mos jumlalardan bitta paragraf. Yangi gap qo'shilmaydi."""
+    tokens = _query_tokens(question)
+    if len(tokens) < 2 or not hits:
+        return None
+
+    located: list[tuple[int, int, str, float]] = []
+    best_score = 0.0
+    best_loc: tuple[int, int] | None = None
+    for hi, hit in enumerate(hits):
+        for si, sent in enumerate(_split_sentences(str(hit.get("content") or ""))):
+            lex = _lexical_overlap(sent, tokens)
+            located.append((hi, si, sent, lex))
+            if lex > best_score:
+                best_score = lex
+                best_loc = (hi, si)
+    if best_loc is None or best_score < 1.8:
+        return None
+
+    hi0, si0 = best_loc
+    other_best = max((lex for hi, _si, _sent, lex in located if hi != hi0), default=0.0)
+    # Ikki hujjat deyarli teng mos — noto'g'ri paragraf yopishtirmaymiz
+    if other_best >= best_score - 0.5 and best_score < 2.5:
+        return None
+
+    best_sent = next(sent for hi, si, sent, _lex in located if hi == hi0 and si == si0)
+    best_stems = _stem_tokens(best_sent)
+    chosen: list[tuple[int, str]] = []
+    seen: set[str] = set()
+    for hi, si, sent, lex in located:
+        if hi != hi0:
+            continue
+        near = abs(si - si0) <= 2
+        tied = bool(best_stems & _stem_tokens(sent))
+        if si != si0 and not (near and (lex >= 0.8 or tied)):
+            continue
+        if si != si0 and lex < 0.6 and not tied:
+            continue
+        key = _norm_text(sent)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        chosen.append((si, sent))
+    chosen.sort()
+    if len(chosen) > 4:
+        chosen.sort(key=lambda item: (abs(item[0] - si0), item[0]))
+        chosen = chosen[:4]
+        chosen.sort()
+
+    parts: list[str] = []
+    total = 0
+    for _si, sent in chosen:
+        piece = sent.strip().rstrip(".") + "."
+        if parts and total + len(piece) > 900:
+            break
+        parts.append(piece)
+        total += len(piece) + 1
+    if not parts:
+        return None
+    return " ".join(parts)
+
+
+def _rerank_hits(hits: list[dict], question: str, limit: int) -> list[dict]:
+    """Kalit so'z mosligi + asl matn ustuvorligi bilan qayta tartiblaydi.
+
+    Tarjima OCR xatosi ko'p bo'lishi mumkin — bir xil hujjatda asl matn
+    bo'lsa u avvalroq turadi.
+    """
+    if limit <= 0 or not hits:
+        return []
+    tokens = _query_tokens(question)
+    src_bonus = {
+        "original": 5.0,
+        "transcription": 3.5,
+        "translation": 0.0,
+        "summary": -0.5,
+    }
+    scored: list[tuple[float, int, dict]] = []
+    for idx, hit in enumerate(hits):
+        src = str(hit.get("source") or "").lower()
+        content = str(hit.get("content") or "")
+        lex = _lexical_overlap(content, tokens)
+        # Eng yaxshi jumla balli ham qo'shiladi
+        sent_bonus = 0.0
+        for sent in _split_sentences(content)[:12]:
+            sent_bonus = max(sent_bonus, _lexical_overlap(sent, tokens))
+        bonus = src_bonus.get(src, 0.0)
+        scored.append((-(lex + sent_bonus * 1.5 + bonus), idx, hit))
+    scored.sort()
+    out = [h for _, _, h in scored[:limit]]
+
+    # Bir hujjatdan asl matn bor bo'lsa — shu hujjat tarjima/xulosasini pastga
+    # tushiramiz (kontekstdagi chalkashlik kamayadi)
+    has_original: set[int] = set()
+    for h in out:
+        if str(h.get("source") or "").lower() == "original":
+            did = int(h.get("document_id") or 0)
+            if did:
+                has_original.add(did)
+    if has_original:
+        preferred = [
+            h
+            for h in out
+            if str(h.get("source") or "").lower() == "original"
+            or int(h.get("document_id") or 0) not in has_original
+        ]
+        for h in out:
+            if h not in preferred:
+                preferred.append(h)
+        out = preferred[:limit]
+    return out
+
+
+def build_context(hits: list[dict], question: str = "") -> str:
+    """LLM ga beriladigan KONTEKST satri (savolga mos jumlalar yuqorida)."""
     source_label = {
         "original": "asl matn",
         "transcription": "transkripsiya",
         "translation": "tarjima",
         "summary": "xulosa",
     }
+    focus = focused_sentences(hits, question, limit=4) if question else []
     blocks: list[str] = []
+    if focus:
+        blocks.append(
+            "SAVOLGA ENG MOS JUMLAR (avvalo shulardan javob yozing):\n"
+            + "\n".join(f"- {s}" for s in focus)
+        )
     for hit in hits:
         name = hit.get("filename") or f"hujjat-{hit.get('document_id')}"
         body = (hit.get("content") or "").strip()
@@ -316,8 +549,162 @@ def build_context(hits: list[dict]) -> str:
             continue
         kind = source_label.get(str(hit.get("source") or "").lower(), "matn")
         blocks.append(f"[{name} · {kind}]\n{body}")
-    return "\n\n---\n\n".join(blocks)
+    if not blocks:
+        return ""
+    header = (
+        "Quyida FAQAT bazadan topilgan parchalar. "
+        "Javobni bitta paragraf qiling: savolga tegishli faktlarni "
+        "shu parchadan yig'ing. Parcha boshidagi aloqasiz jumlani "
+        "ko'chirmang. Kontekstda yo'q fakt qo'shmang. Ro'yxat yozmang.\n\n"
+    )
+    return header + "\n\n---\n\n".join(blocks)
 
 
 def stats(country: str | None = None) -> dict[str, int]:
     return rag_stats(country=country)
+
+
+_CATALOG_HINTS = (
+    "nima bor",
+    "nimalar bor",
+    "qanday mavzu",
+    "qanday ma'lumot",
+    "qanday malumot",
+    "qanday hujjat",
+    "qanday fayl",
+    "mavzular",
+    "ma'lumotlar bor",
+    "malumotlar bor",
+    "bazada",
+    "bazadagi",
+    "katalog",
+    "ro'yxat",
+    "royxat",
+    "overview",
+    "what topics",
+    "what documents",
+    "what's in",
+    "whats in",
+    "какие темы",
+    "что есть",
+    "какие документы",
+    "hujjatlar haqida",
+    "qisqacha mazmun",
+    "umumiy ma'lumot",
+    "umumiy malumot",
+)
+
+
+def is_catalog_question(question: str) -> bool:
+    """Bazada nima bor / qanday mavzular — meta-savol."""
+    q = (question or "").strip().casefold()
+    if len(q) < 8:
+        return False
+    # Aniq fakt so'rovi emasligi: katalog so'zlari + umumiy so'rov
+    hits = sum(1 for h in _CATALOG_HINTS if h in q)
+    if hits >= 2:
+        return True
+    if hits >= 1 and any(
+        x in q
+        for x in (
+            "yana",
+            "qanday",
+            "nima",
+            "nimalar",
+            "mavzu",
+            "ma'lumot",
+            "malumot",
+            "hujjat",
+            "bor",
+            "list",
+            "topics",
+        )
+    ):
+        return True
+    return False
+
+
+def build_catalog_reply(country: str | None = None, limit: int = 20) -> tuple[str, list[dict]]:
+    """RAG hujjatlarining qisqa mazmuni — meta-savol uchun."""
+    docs = list_rag_documents(country=country, limit=limit)
+    if not docs:
+        return (
+            "Tanlangan davlat RAG bazasi bo‘sh. Pipeline kartasida "
+            "«Bazaga yozish» tugmasini bosing.",
+            [],
+        )
+    lines = [
+        f"Ha, bazada {len(docs)} ta hujjat bor. Qisqacha mazmunlari:",
+        "",
+    ]
+    sources: list[dict] = []
+    for i, doc in enumerate(docs, 1):
+        name = (doc.get("filename") or f"hujjat-{doc.get('id')}").strip()
+        blurb = (doc.get("summary") or "").strip() or (doc.get("snippet") or "").strip()
+        blurb = " ".join(blurb.split())
+        if len(blurb) > 220:
+            blurb = blurb[:217].rstrip() + "…"
+        if blurb:
+            lines.append(f"{i}) {name} — {blurb}")
+        else:
+            lines.append(f"{i}) {name}")
+        did = int(doc.get("id") or 0)
+        if did:
+            sources.append({"document_id": did, "filename": name})
+    lines.extend(
+        [
+            "",
+            "Aniq fakt kerak bo‘lsa — shu hujjatlar asosida aniq savol bering "
+            "(ism, sana, voqea, raqam).",
+        ]
+    )
+    return "\n".join(lines), sources
+
+
+NO_HIT_REPLY = (
+    "Iltimos, ma'lumotlar asosida aniq savol bering — men aniq savolga "
+    "aniq faktlar bilan javob berishga mo‘ljallanganman."
+)
+
+_IDENTITY_HINTS = (
+    "qaysi model",
+    "qaysi ai",
+    "qaysi sun'iy",
+    "qaysi suniy",
+    "which model",
+    "what model",
+    "who are you",
+    "what are you",
+    "kim san",
+    "kim siz",
+    "sen kim",
+    "siz kim",
+    "modelisan",
+    "modelmisan",
+    "modelmisiz",
+    "nima model",
+    "какая модель",
+    "кто ты",
+    "ты кто",
+)
+
+
+def is_identity_question(question: str) -> bool:
+    """Model / yordamchi haqidagi meta-savol — RAG ga yuborilmasin."""
+    q = (question or "").strip().casefold()
+    if len(q) < 5:
+        return False
+    if any(h in q for h in _IDENTITY_HINTS):
+        return True
+    # «sam qaysi AI…», «sen qaysi…»
+    if ("model" in q or "ai" in q or "gemma" in q) and any(
+        x in q for x in ("qaysi", "kim", "nima", "who", "what", "which")
+    ):
+        return True
+    return False
+
+
+def build_identity_reply(model_key: str = "gemma-4") -> str:
+    """Qaysi model ekanligi — qisqa, maxfiy javob (model nomi ochilmaydi)."""
+    del model_key  # chaqiruvchi uzatishi mumkin; javobda ishlatilmaydi
+    return "Men maxsus sun'iy intellekt modeliman."

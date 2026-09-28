@@ -56,14 +56,16 @@ _SUMMARY_SYSTEM = (
     "HTML, href, markdown, ** va thought yo'q. "
     "Davlat va joy nomlarini o'zbekcha yoz: Eron (Iron/Iran emas), "
     "Tojikiston, Afg'oniston, AQSH. "
-    "Kun, sana va tartib raqamlarini -chi/-nchi qo'shimchasi bilan yoz: "
-    "«o'n birinchi mart», «uchinchi marta», «yigirma yettinchi iyun». "
-    "Yillarni so'z bilan yozishing mumkin (ikki ming yigirma olti yil)."
+    "Sana va yilni MATNDAGI RAQAM bilan yoz: «1993-yil 29-sentabr», "
+    "«1997-yil iyun». Yilni so'z bilan yozma. "
+    "Matnda yo'q kun, oy, tashkilot va voqeani qo'shma. "
+    "Nutq, tashrif yoki qo'shilishni boshqa voqeaga almashtirma. "
+    "Har bir gap to'liq va tugallangan bo'lsin."
 )
 _SUMMARY_USER = (
-    "Quyidagi matnning qisqacha mazmunini o'zbekcha 5-8 gapda yoz. "
+    "Quyidagi matnning qisqacha mazmunini o'zbekcha 5-8 ta to'liq gapda yoz. "
     "Imlo va joy nomlari o'zbekcha bo'lsin (Eron, Iron emas). "
-    "Sana/tartib: -chi bilan (o'n birinchi mart, uchinchi marta).\n\n"
+    "Sanalarni raqam bilan, matndagidek qoldir. So'zga aylantirma.\n\n"
     "{text}\n\n"
     "Xulosa:"
 )
@@ -71,7 +73,7 @@ _SUMMARY_REDUCE_USER = (
     "Quyidagi xulosalarni bitta o'zbekcha qisqa matnga birlashtir. "
     "Takrorlama. Inglizcha yozma. "
     "Joy nomlari o'zbekcha (Eron). "
-    "Sana/tartib -chi bilan (o'n birinchi mart, uchinchi marta).\n\n"
+    "Sanalarni raqam bilan qoldir, so'zga aylantirma.\n\n"
     "{text}\n\n"
     "Xulosa:"
 )
@@ -92,20 +94,44 @@ _TRANSLATE_USER = (
     "MATN:\n{text}"
 )
 _RAG_SYSTEM = (
-    "Siz mahalliy hujjatlar bazasi bo'yicha savollarga chuqur va aniq javob "
-    "beradigan yordamchisiz. Faqat berilgan KONTEKST dagi ma'lumotga tayaning; "
-    "kontekstdan tashqari hech narsani o'ylab topmang. "
-    "Kontekstdagi muhim faktlar, raqamlar, sanalar, ismlar, joylar va "
-    "sabab-oqibatni ochib bering. Kerak bo'lsa 2–4 qisqa xatboshi yoki "
-    "nuqtali ro'yxat ishlating. Agar kontekst yetarli bo'lmasa, nima "
-    "yetishmasligini ochiq ayting. Javobni savol tilida yozing."
+    "Siz FAQAT mahalliy hujjatlar RAG bazasidagi KONTEKST bo'yicha javob "
+    "beradigan yordamchisiz. Siz ensiklopediya yoki umumiy bilim modeli EMASSIZ.\n"
+    "QATTIQ QOIDALAR:\n"
+    "1) Faqat KONTEKST ichida aniq yozilgan gap/faktlardan foydalaning. "
+    "O'qitilgan bilim, internet, taxmin TAQIQLANADI.\n"
+    "2) Kontekstda YO'Q faktni o'ylab topmang. Kontekstdagi faktni esa "
+    "savolga mos joyidan oling.\n"
+    "3) «SAVOLGA ENG MOS JUMLAR» bo'limi bo'lsa — javobni AVVAL shu "
+    "jumlalardan yozing. Parchalar boshidagi boshqa jumlani "
+    "ko'chirmang.\n"
+    "4) Javob BITTA paragraf bo'lsin: savolga tegishli, kontekstda "
+    "aniq yozilgan faktlarni 2–5 to'liq gapda yig'ing. Ro'yxat, "
+    "sarlavha va bullet yasamang. Sana va yilni kontekstdagi RAQAM "
+    "bilan yoz, so'zga aylantirma. Gapni matndagi voqeadan boshqasiga "
+    "o'zgartirma.\n"
+    "5) Kontekstda yo'q sabab, sana, ism, raqam, joy yoki xulosa "
+    "qo'shmang. Taxmin qilmang. Yetarli bog'lanish bo'lmasa, bor "
+    "faktni yozing; umuman mos fakt bo'lmasa yangi gap yasamang.\n"
+    "6) Savol qisqa follow-up bo'lsa — faqat oldingi savol + kontekst "
+    "kesishmasidagi faktlarni shu bitta paragrafga yozing.\n"
+    "7) Aniq javob bo'lmasa — FAQAT: «Iltimos, ma'lumotlar asosida aniq "
+    "savol bering — men aniq savolga aniq faktlar bilan javob berishga "
+    "mo‘ljallanganman.»\n"
+    "8) Kirish so'zlari («Umuman…», «Ma'lumki…») TAQIQLANADI.\n"
+    "9) Javobni savol tilida yozing."
 )
 _RAG_USER = (
+    "Quyida FAQAT bazadan topilgan parchalar.\n\n"
     "KONTEKST:\n{context}\n\n"
+    "{prior}"
     "SAVOL:\n{question}\n\n"
-    "Kontekst asosida batafsil, tushunarli va to'liq javob yozing. "
-    "Faqat umumiy gaplar bilan cheklanmang — kontekstdagi aniq "
-    "ma'lumotlarga tayaning."
+    "Vazifa: SAVOLGA bitta mazmunli paragraf yozing. Faqat KONTEKSTDA "
+    "aniq turgan faktlar. «SAVOLGA ENG MOS JUMLAR» va shu savolni "
+    "tushuntiradigan qo'shni jumlalardan foydalaning. Yangi ma'no, "
+    "sabab yoki raqam qo'shmang. Ro'yxat yozmang. "
+    "Mos fakt bo'lmasa: «Iltimos, ma'lumotlar asosida aniq savol "
+    "bering — men aniq savolga aniq faktlar bilan javob berishga "
+    "mo‘ljallanganman.»"
 )
 
 
@@ -518,15 +544,27 @@ class LLMService:
         summary = self.summarize(text)
         return summary, translation
 
-    def answer_with_context(self, question: str, context: str) -> str:
+    def answer_with_context(
+        self,
+        question: str,
+        context: str,
+        *,
+        prior_question: str = "",
+    ) -> str:
         """RAG konteksti asosida savolga javob beradi."""
+        from backend.config import RAG_CHAT_TEMPERATURE
+
         prev_temp = self._task_temperature
-        # Chat uchun biroz yuqoriroq — quruq/qisqa javoblarni yumshatadi
-        self._task_temperature = 0.35
+        # Past temperatura — kontekstdan tashqari «to'ldirish» kamayadi
+        self._task_temperature = RAG_CHAT_TEMPERATURE
+        prior = ""
+        pq = (prior_question or "").strip()
+        if pq:
+            prior = f"OLDINGI SAVOL (follow-up uchun):\n{pq}\n\n"
         try:
             return self._generate(
                 _RAG_SYSTEM,
-                _RAG_USER.format(context=context, question=question),
+                _RAG_USER.format(context=context, question=question, prior=prior),
                 LLM_MAX_NEW_TOKENS_CHAT,
             )
         finally:

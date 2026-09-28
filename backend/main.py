@@ -188,6 +188,8 @@ class ChatIn(BaseModel):
 
     message: str = Field(..., min_length=1, max_length=8000)
     country: str | None = None
+    # Oldingi xabarlar (follow-up: «qanday chora?» uchun qidiruvni kengaytiradi)
+    history: list[dict[str, str]] | None = None
 
 
 class EndpointConfigIn(BaseModel):
@@ -710,35 +712,35 @@ def _safe_rel_upload_path(raw: str) -> Path | None:
 @app.post("/api/upload/folder")
 async def api_upload_folder(
     country: str = Form(...),
-    files: list[UploadFile] = File(...),
+    folder_name: str = Form(""),
+    files: list[UploadFile] | None = File(None),
 ) -> dict:
     """
-    Brauzerdan tanlangan papkani yuklaydi va kuzatuvga qo‘shadi.
+    Brauzer ochiq turgan kompyuterdan tanlangan papkani yuklaydi va kuzatuvga qo‘shadi.
 
     Har bir faylning filename maydonida webkitRelativePath bo‘lishi mumkin
-    (masalan MyFolder/sub/a.pdf).
+    (masalan MyFolder/sub/a.pdf). Shu papka qayta yuborilsa, yangi nusxa ochilmaydi.
     """
     if country not in COUNTRY_KEYS:
         raise HTTPException(400, f"Noma'lum davlat: {country}")
-    if not files:
-        raise HTTPException(400, "Papka bo‘sh yoki fayl tanlanmadi")
+    uploads = list(files or [])
+    if not uploads and not (folder_name or "").strip():
+        raise HTTPException(400, "Papka tanlanmadi")
 
-    root_name = "brauzer_papka"
-    first_rel = (files[0].filename or "").replace("\\", "/")
-    if "/" in first_rel:
-        root_name = first_rel.split("/", 1)[0].strip() or root_name
+    root_name = (folder_name or "").strip() or "brauzer_papka"
+    if uploads:
+        first_rel = (uploads[0].filename or "").replace("\\", "/")
+        if not (folder_name or "").strip() and "/" in first_rel:
+            root_name = first_rel.split("/", 1)[0].strip() or root_name
     safe_root = "".join(ch if ch.isalnum() or ch in "._- ()[]'" else "_" for ch in root_name).strip()
     safe_root = safe_root or "brauzer_papka"
 
     dest_root = WATCHED_DIR / "browser" / country / safe_root
-    # Qayta yuklashda yangi versiya
-    if dest_root.exists():
-        dest_root = WATCHED_DIR / "browser" / country / f"{safe_root}_{int(time.time())}"
     dest_root.mkdir(parents=True, exist_ok=True)
 
     saved = 0
     skipped = 0
-    for up in files:
+    for up in uploads:
         rel = _safe_rel_upload_path(up.filename or "")
         if rel is None:
             # faqat fayl nomi
@@ -770,7 +772,7 @@ async def api_upload_folder(
             logger.warning("Brauzer papka fayli yozilmadi (%s): %s", up.filename, exc)
             skipped += 1
 
-    if saved <= 0:
+    if uploads and saved <= 0:
         raise HTTPException(
             400,
             "Qo‘llab-quvvatlanadigan fayl topilmadi. PDF, Word, rasm yoki audio tanlang.",
@@ -836,6 +838,21 @@ async def api_delete_folder(folder_id: int) -> dict:
         raise HTTPException(404, "Papka topilmadi")
     await hub.broadcast("folders", watcher_service.list_watch_folders())
     return {"ok": True}
+
+
+@app.post("/api/queue/stop")
+async def api_stop_queue() -> dict:
+    """Navbat va joriy qayta ishlashni to‘xtatadi."""
+    result = await asyncio.to_thread(pipeline.request_stop)
+    pending = int(result.get("stopped_pending") or 0)
+    message = (
+        f"To‘xtatildi. Navbatdagi {pending} ta fayl olinmaydi. "
+        "Joriy fayl shu bosqich tugashi bilan to‘xtaydi."
+        if pending
+        else "To‘xtatildi. Joriy fayl shu bosqich tugashi bilan to‘xtaydi."
+    )
+    await hub.broadcast("queue_status", queue_counts())
+    return {**result, "message": message, "queue": queue_counts()}
 
 
 @app.post("/api/scan")
@@ -970,7 +987,9 @@ async def api_chat(body: ChatIn) -> dict:
         raise HTTPException(400, "Xabar bo‘sh")
     country = body.country if body.country in COUNTRY_KEYS else None
     try:
-        return await asyncio.to_thread(_chat_with_rag, text, country)
+        return await asyncio.to_thread(
+            _chat_with_rag, text, country, body.history or []
+        )
     except ServiceNotConfiguredError as exc:
         raise HTTPException(400, str(exc)) from exc
     except RuntimeError as exc:
@@ -987,7 +1006,9 @@ async def api_chat_transcribe(
     country: str = Form(""),
 ) -> dict:
     """RAG chat ovozli so‘rov: mikrofon audio → Seamless (eshitilgan tilda) matn."""
+    from backend.services.job_progress import job_slot, progress_callback, set_progress
     from backend.services.seamless_rpc import seamless_rpc
+    from backend.services.worker_control import prepare_worker_for_job
 
     raw = await file.read()
     if not raw or len(raw) < 64:
@@ -1009,14 +1030,29 @@ async def api_chat_transcribe(
     tmp = tmp_dir / f"mic-{int(time.time() * 1000)}{suffix}"
     try:
         tmp.write_bytes(raw)
-        st = await asyncio.to_thread(seamless_rpc.status)
-        if not st.get("ready"):
-            err = st.get("error") or "Seamless ishlamayapti"
-            raise HTTPException(
-                503,
-                f"Transkripsiya modeli tayyor emas: {err}. Offline oynadan Seamless ni ishga tushiring.",
-            )
-        text = await asyncio.to_thread(seamless_rpc.transcribe, tmp, lang, ctry)
+
+        def _run() -> str:
+            with job_slot("chat_transcribe", "Boshqa AI ish tugaguncha navbatda…"):
+                ready = prepare_worker_for_job(
+                    "seamless",
+                    on_progress=progress_callback("chat_transcribe"),
+                    free_peers=True,
+                )
+                if not ready.get("ok"):
+                    raise RuntimeError(
+                        ready.get("error")
+                        or "Transkripsiya modeli ishga tushmadi"
+                    )
+                set_progress(
+                    "chat_transcribe",
+                    45,
+                    "asr",
+                    "Ovoz matnga aylanmoqda…",
+                    worker="seamless",
+                )
+                return seamless_rpc.transcribe(tmp, lang, ctry)
+
+        text = await asyncio.to_thread(_run)
     except HTTPException:
         raise
     except Exception as exc:
@@ -1050,7 +1086,41 @@ def _filled_rag_countries() -> list[str]:
     return names
 
 
-def _chat_with_rag(question: str, country: str | None = None) -> dict:
+def _prior_user_question(history: list[dict] | None) -> str:
+    """Follow-up uchun oxirgi foydalanuvchi savolini ajratadi."""
+    if not history:
+        return ""
+    for item in reversed(history):
+        if not isinstance(item, dict):
+            continue
+        role = str(item.get("role") or "").lower()
+        if role in {"user", "human"}:
+            text = str(item.get("content") or item.get("text") or "").strip()
+            if text:
+                return text[:500]
+    return ""
+
+
+def _retrieval_query(question: str, prior: str) -> str:
+    """Qisqa follow-upni oldingi savol bilan boyitadi (vektor/FTS uchun)."""
+    q = (question or "").strip()
+    p = (prior or "").strip()
+    if not p:
+        return q
+    # Meta / yangi mavzu — oldingi savolni aralashtirmang
+    if rag_service.is_catalog_question(q) or rag_service.is_identity_question(q):
+        return q
+    # Qisqa savol (< 8 so'z) — oldingi mavzuni qo'shamiz
+    if len(q.split()) <= 8:
+        return f"{p}\n{q}"
+    return q
+
+
+def _chat_with_rag(
+    question: str,
+    country: str | None = None,
+    history: list[dict] | None = None,
+) -> dict:
     """Qidiruv + Gemma javobi — faqat shu davlat RAG bazasi."""
     stats = rag_service.stats(country=country)
     if stats["documents"] <= 0:
@@ -1067,23 +1137,64 @@ def _chat_with_rag(question: str, country: str | None = None) -> dict:
             "sources": [],
         }
 
-    hits = rag_service.retrieve(question, country=country)
-    if not hits:
+    # Meta: qaysi model / kim san — RAG ga umuman bormaydi
+    if rag_service.is_identity_question(question):
+        settings = get_all_settings()
+        model = (
+            settings.get("llm_summary_model")
+            or settings.get("llm_model")
+            or "gemma-4"
+        )
         return {
             "role": "assistant",
-            "reply": (
-                "Bazadagi hujjatlarda bu savolga mos joy topilmadi. "
-                "Boshqa so‘z bilan so‘rang yoki yana bir faylni bazaga yozing."
-            ),
+            "reply": rag_service.build_identity_reply(str(model)),
             "sources": [],
         }
 
-    context = rag_service.build_context(hits)
+    prior = _prior_user_question(history)
+    # Meta-savol: bazada nima bor / qanday mavzular
+    if rag_service.is_catalog_question(question):
+        reply, sources = rag_service.build_catalog_reply(country=country)
+        return {"role": "assistant", "reply": reply, "sources": sources}
+
+    search_q = _retrieval_query(question, prior)
+    hits = rag_service.retrieve(search_q, country=country)
+    if not hits and search_q != question:
+        hits = rag_service.retrieve(question, country=country)
+    if not hits:
+        return {
+            "role": "assistant",
+            "reply": rag_service.NO_HIT_REPLY,
+            "sources": [],
+        }
+
+    # Aniq fakt: eng mos jumla aniq ajralib tursa — LLM chalkashtirmasdan shu
+    extractive = rag_service.extractive_answer(hits, question)
+    sources = []
+    seen: set[int] = set()
+    for hit in hits:
+        did = int(hit.get("document_id") or 0)
+        if did in seen:
+            continue
+        seen.add(did)
+        sources.append({"document_id": did, "filename": hit.get("filename") or ""})
+    if extractive:
+        from backend.services.tts_service import repair_number_words
+
+        return {
+            "role": "assistant",
+            "reply": repair_number_words(extractive),
+            "sources": sources,
+        }
+
+    context = rag_service.build_context(hits, question=question)
     settings = get_all_settings()
     if not ai_client.is_ready("summarization", country=country or ""):
         raise ServiceNotConfiguredError(SERVICE_NOT_CONFIGURED)
     try:
-        reply = ai_client.chat(question, context, country=country or "")
+        reply = ai_client.chat(
+            question, context, country=country or "", prior_question=prior
+        )
     except ServiceNotConfiguredError:
         raise
     except Exception as exc:
@@ -1098,16 +1209,11 @@ def _chat_with_rag(question: str, country: str | None = None) -> dict:
             context,
             settings.get("llm_summary_model") or settings.get("llm_model", "gemma-4"),
             settings.get("quantization", "auto"),
+            prior_question=prior,
         )
-    sources = []
-    seen: set[int] = set()
-    for hit in hits:
-        did = int(hit.get("document_id") or 0)
-        if did in seen:
-            continue
-        seen.add(did)
-        sources.append({"document_id": did, "filename": hit.get("filename") or ""})
-    return {"role": "assistant", "reply": reply.strip(), "sources": sources}
+    from backend.services.tts_service import repair_number_words
+
+    return {"role": "assistant", "reply": repair_number_words(reply.strip()), "sources": sources}
 
 
 @app.post("/api/documents/{doc_id}/index")
@@ -1182,9 +1288,34 @@ async def api_reprocess(doc_id: int) -> dict:
     return public_document(doc)  # type: ignore[return-value]
 
 
+def _drop_watched_source(doc: dict) -> None:
+    """Kuzatuvdagi asl faylni o‘chiradi, aks holda skaner uni qayta navbatga oladi."""
+    raw = str(doc.get("filepath") or "")
+    if not raw:
+        return
+    path = Path(raw)
+    watcher_service.ignore_deleted(
+        raw,
+        size=int(doc.get("file_size") or 0),
+        mtime=float(doc.get("mtime") or 0),
+    )
+    pipeline.abandon(int(doc["id"]))
+    try:
+        resolved = path.resolve()
+        root = WATCHED_DIR.resolve()
+        if resolved.is_file() and (resolved == root or root in resolved.parents):
+            resolved.unlink()
+    except OSError as exc:
+        logger.warning("Kuzatuv fayli o‘chirilmadi (%s): %s", path.name, exc)
+
+
 @app.delete("/api/documents/{doc_id}")
 async def api_delete_document(doc_id: int) -> dict:
-    """Hujjatni (matn, xulosa, tarjima, RAG) o‘chiradi."""
+    """Hujjatni va kuzatuv papkasidagi asl faylni o‘chiradi. Jarayon qayta boshlanmaydi."""
+    doc = await asyncio.to_thread(get_document, doc_id)
+    if doc is None:
+        raise HTTPException(404, "Hujjat topilmadi")
+    await asyncio.to_thread(_drop_watched_source, doc)
     ok = await asyncio.to_thread(delete_document, doc_id)
     if not ok:
         raise HTTPException(404, "Hujjat topilmadi")
@@ -1334,7 +1465,9 @@ async def api_studio_transcribe(
     country: str = Form(""),
 ) -> dict:
     """Studio: audio → matn (Seamless)."""
+    from backend.services.job_progress import job_slot, progress_callback, set_progress
     from backend.services.seamless_rpc import seamless_rpc
+    from backend.services.worker_control import prepare_worker_for_job
 
     raw = await file.read()
     if not raw or len(raw) < 64:
@@ -1369,15 +1502,28 @@ async def api_studio_transcribe(
     tmp = tmp_dir / f"asr-{int(time.time() * 1000)}{suffix}"
     try:
         tmp.write_bytes(raw)
-        from backend.services.worker_control import ensure_worker_ready
 
-        ready = await asyncio.to_thread(ensure_worker_ready, "seamless")
-        if not ready.get("ok"):
-            raise HTTPException(
-                503,
-                ready.get("error") or "Transkripsiya modeli ishga tushmadi",
-            )
-        text = await asyncio.to_thread(seamless_rpc.transcribe, tmp, lang, ctry)
+        def _run() -> str:
+            with job_slot("studio_transcribe", "Boshqa AI ish tugaguncha navbatda…"):
+                ready = prepare_worker_for_job(
+                    "seamless",
+                    on_progress=progress_callback("studio_transcribe"),
+                    free_peers=True,
+                )
+                if not ready.get("ok"):
+                    raise RuntimeError(
+                        ready.get("error") or "Transkripsiya modeli ishga tushmadi"
+                    )
+                set_progress(
+                    "studio_transcribe",
+                    45,
+                    "asr",
+                    "Ovoz matnga aylanmoqda…",
+                    worker="seamless",
+                )
+                return seamless_rpc.transcribe(tmp, lang, ctry)
+
+        text = await asyncio.to_thread(_run)
     except HTTPException:
         raise
     except Exception as exc:
@@ -1395,10 +1541,38 @@ async def api_studio_transcribe(
 
 @app.get("/api/studio/transcribe/progress")
 async def api_studio_transcribe_progress() -> dict:
-    """Transkripsiya foizi (GPU kutish / bo‘laklar)."""
+    """Transkripsiya foizi (GPU kutish / bo‘laklar) + umumiy job navbati."""
+    from backend.services.job_progress import get_progress
     from backend.services.seamless_rpc import seamless_rpc
 
-    return await asyncio.to_thread(seamless_rpc.progress)
+    job = await asyncio.to_thread(get_progress)
+    seam = await asyncio.to_thread(seamless_rpc.progress)
+    # Navbat / model start xabari ustuvor; ASR foizi keyin
+    if job.get("busy") and job.get("stage") in {"queue", "gpu_free", "gpu_wait", "start", "loading"}:
+        return {
+            "pct": job.get("pct") or 0,
+            "stage": job.get("stage") or "",
+            "detail": job.get("detail") or "",
+            "busy": True,
+        }
+    if seam.get("busy") or (seam.get("pct") or 0) > 0:
+        return seam
+    if job.get("busy"):
+        return {
+            "pct": job.get("pct") or 0,
+            "stage": job.get("stage") or "",
+            "detail": job.get("detail") or "",
+            "busy": True,
+        }
+    return seam
+
+
+@app.get("/api/studio/job-progress")
+async def api_studio_job_progress() -> dict:
+    """Umumiy AI ish foizi: navbat, GPU kutish, model start."""
+    from backend.services.job_progress import get_progress
+
+    return await asyncio.to_thread(get_progress)
 
 
 @app.post("/api/studio/ocr")
@@ -1453,23 +1627,21 @@ async def api_studio_ocr(file: UploadFile = File(...)) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _warm_gemma() -> None:
-    try:
-        from backend.services.worker_control import start_worker
-
-        start_worker("gemma", wait_s=0)
-    except Exception as exc:
-        logger.warning("Gemma avto-start: %s", exc)
-
-
 def _studio_docs_after_upload(file_id: int, needs_extract: bool) -> None:
     """OCR/ASR (kerak bo‘lsa) + Gemma ishga tushirish + xulosa fonda."""
     from backend.services import studio_docs
+    from backend.services.job_progress import job_slot, set_progress
 
-    _warm_gemma()
     if needs_extract:
         try:
-            studio_docs.complete_extract(file_id)
+            with job_slot("studio_extract", "Boshqa AI ish tugaguncha navbatda…"):
+                set_progress(
+                    "studio_extract",
+                    20,
+                    "extract",
+                    "Fayldan matn ajratilmoqda…",
+                )
+                studio_docs.complete_extract(file_id)
         except Exception:
             logger.exception("Studio docs fonda extract")
     row = studio_docs.get_file(file_id, include_text=True)
@@ -1478,13 +1650,24 @@ def _studio_docs_after_upload(file_id: int, needs_extract: bool) -> None:
     text = (row.get("text_content") or "").strip()
     if not text or (row.get("summary") or "").strip():
         return
+    # Avto-xulosa qisqa bo‘lsin — uzun PDF 20+ bo‘lak GPU ni soatlab band qilib,
+    # keyingi fayl yuklash / matn ajratishni «osilib» qoldirardi.
+    summary_src = text if len(text) <= 10_000 else text[:10_000] + "\n…"
     settings = get_all_settings()
     model = settings.get("llm_summary_model") or settings.get("llm_model", "gemma-4")
     quant = settings.get("quantization", "auto")
     try:
-        summary = llm_rpc.summarize(text, model, quant)
-        if (summary or "").strip():
-            studio_docs.set_summary(file_id, summary)
+        with job_slot("studio_summary", "Boshqa AI ish tugaguncha navbatda…"):
+            set_progress(
+                "studio_summary",
+                20,
+                "prepare",
+                "Xulosa modeli tayyorlanmoqda…",
+                worker="gemma",
+            )
+            summary = llm_rpc.summarize(summary_src, model, quant)
+            if (summary or "").strip():
+                studio_docs.set_summary(file_id, summary)
     except Exception:
         logger.exception("Studio docs avto-xulosa")
 
@@ -1547,6 +1730,7 @@ async def api_studio_docs_delete(file_id: int) -> dict:
 async def api_studio_docs_summarize(file_id: int) -> dict:
     """Yuklangan faylning qisqa mazmuni (Gemma) — kuzatuv bazasiga yozilmaydi."""
     from backend.services import studio_docs
+    from backend.services.job_progress import job_slot, set_progress
 
     row = await asyncio.to_thread(lambda: studio_docs.get_file(file_id, include_text=True))
     if not row:
@@ -1558,8 +1742,20 @@ async def api_studio_docs_summarize(file_id: int) -> dict:
     settings = get_all_settings()
     model = settings.get("llm_summary_model") or settings.get("llm_model", "gemma-4")
     quant = settings.get("quantization", "auto")
+
+    def _run() -> str:
+        with job_slot("studio_summary", "Boshqa AI ish tugaguncha navbatda…"):
+            set_progress(
+                "studio_summary",
+                20,
+                "prepare",
+                "Xulosa modeli tayyorlanmoqda…",
+                worker="gemma",
+            )
+            return llm_rpc.summarize(text, model, quant)
+
     try:
-        summary = await asyncio.to_thread(llm_rpc.summarize, text, model, quant)
+        summary = await asyncio.to_thread(_run)
     except Exception as exc:
         logger.exception("Studio docs summarize")
         raise HTTPException(503, str(exc)[:500]) from exc
@@ -1584,6 +1780,7 @@ async def api_studio_docs_messages(file_id: int) -> dict:
 async def api_studio_docs_chat(file_id: int, body: StudioDocChatIn) -> dict:
     """Faqat shu fayl matni asosida savol-javob."""
     from backend.services import studio_docs
+    from backend.services.job_progress import job_slot, set_progress
 
     question = body.message.strip()
     if not question:
@@ -1600,11 +1797,20 @@ async def api_studio_docs_chat(file_id: int, body: StudioDocChatIn) -> dict:
     settings = get_all_settings()
     model = settings.get("llm_summary_model") or settings.get("llm_model", "gemma-4")
     quant = settings.get("quantization", "auto")
-    await asyncio.to_thread(_warm_gemma)
+
+    def _run() -> str:
+        with job_slot("studio_chat", "Boshqa AI ish tugaguncha navbatda…"):
+            set_progress(
+                "studio_chat",
+                20,
+                "prepare",
+                "Javob modeli tayyorlanmoqda…",
+                worker="gemma",
+            )
+            return llm_rpc.answer_with_context(question, context, model, quant)
+
     try:
-        reply = await asyncio.to_thread(
-            llm_rpc.answer_with_context, question, context, model, quant
-        )
+        reply = await asyncio.to_thread(_run)
     except Exception as exc:
         logger.exception("Studio docs chat")
         raise HTTPException(503, str(exc)[:500]) from exc

@@ -33,9 +33,12 @@ LAN_CREDS_PATH: Path = DATA_DIR / "lan_smb_creds.json"
 _HOST_RE = re.compile(r"^[A-Za-z0-9._:-]+$")
 _sync_stop = threading.Event()
 _sync_thread: threading.Thread | None = None
+_sync_loop_id = 0
 _sync_lock = threading.Lock()
 # country -> {host, share, remote_path, username, password}
 _active_syncs: dict[str, dict[str, str]] = {}
+# Eski fon sinxron (boshqa papka) yangi tanlovni bosib ketmasin
+_sync_gen: dict[str, int] = {}
 
 
 def _safe_host(host: str) -> str:
@@ -123,9 +126,46 @@ def parse_lan_target(raw: str) -> tuple[str, str]:
     return host, "/".join(parts[1:])
 
 
+def _smb_segments(*parts: str) -> list[str]:
+    bits: list[str] = []
+    for part in parts:
+        for piece in str(part or "").replace("\\", "/").split("/"):
+            piece = piece.strip()
+            if piece and piece not in {".", ".."}:
+                bits.append(piece)
+    return bits
+
+
 def _smb_join(host: str, share: str, *parts: str) -> str:
-    bits = [p.strip("/\\") for p in (share, *parts) if p and str(p).strip("/\\")]
+    bits = _smb_segments(share, *parts)
     return "\\\\" + host + "\\" + "\\".join(bits)
+
+
+def _norm_unc(path: str) -> str:
+    import ntpath
+
+    return ntpath.normpath(str(path or "").replace("/", "\\"))
+
+
+def _unc_parts(path: str) -> list[str]:
+    return [p for p in _norm_unc(path).split("\\") if p]
+
+
+def _rel_under_unc(root: str, path: str) -> str | None:
+    """
+    path aynan root (tanlangan papka) ichida bo‘lsa, nisbiy yo‘l.
+    Boshqa ulashuv / yon papka bo‘lsa None.
+    """
+    root_parts = _unc_parts(root)
+    path_parts = _unc_parts(path)
+    if len(path_parts) <= len(root_parts):
+        return None
+    if [p.casefold() for p in path_parts[: len(root_parts)]] != [p.casefold() for p in root_parts]:
+        return None
+    rel_parts = path_parts[len(root_parts) :]
+    if any(p in {".", ".."} for p in rel_parts):
+        return None
+    return "/".join(rel_parts)
 
 
 def _build_dce_rpc_req(call_id: int, packet_type: int, data: bytes) -> bytes:
@@ -427,34 +467,124 @@ def _load_creds() -> dict[str, Any]:
         return {}
 
 
-def _remote_rel_under_root(smb_root: str, remote_file: str, fallback_name: str) -> str:
+_LAN_MARKER = ".lan-source"
+_REPARSE_ATTR = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT
+
+
+def _bump_sync_gen(country: str) -> int:
+    with _sync_lock:
+        gen = _sync_gen.get(country, 0) + 1
+        _sync_gen[country] = gen
+        return gen
+
+
+def _sync_is_current(country: str, generation: int | None) -> bool:
+    if not country or generation is None:
+        return True
+    current = _sync_gen.get(country)
+    if current is None:
+        return True
+    return current == generation
+
+
+def _local_under_dest(dest: Path, path: Path) -> bool:
+    try:
+        path.resolve().relative_to(dest.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _wipe_mirror_files(dest: Path) -> None:
+    """Tanlangan papkadan boshqa qolgan lokal nusxalarni olib tashlaydi."""
+    if not dest.is_dir():
+        return
+    for child in list(dest.iterdir()):
+        if child.name.startswith("."):
+            continue
+        try:
+            if child.is_symlink() or child.is_file():
+                child.unlink()
+            elif child.is_dir():
+                shutil.rmtree(child)
+        except OSError as exc:
+            logger.warning("Eski LAN nusxa o‘chirilmadi %s: %s", child, exc)
+
+
+def _drop_missing_docs(dest: Path) -> None:
+    try:
+        from backend.database import delete_absent_documents_under
+
+        removed = delete_absent_documents_under(str(dest))
+        if removed:
+            logger.info("Kuzatuvdan chiqib ketgan fayl yozuvlari: %s ta", removed)
+    except Exception as exc:
+        logger.warning("Eski hujjat yozuvlari tozalanmadi: %s", exc)
+
+
+def _is_reparse_dir(child: Any) -> bool:
+    try:
+        if child.is_symlink():
+            return True
+    except Exception:
+        return True
+    info = getattr(child, "smb_info", None)
+    attrs = int(getattr(info, "file_attributes", 0) or 0)
+    return bool(attrs & _REPARSE_ATTR)
+
+
+def _iter_selected_files(smbclient: Any, smb_root: str) -> tuple[list[tuple[str, str]], bool]:
     """
-    SMB fayl yo‘lidan smb_root ga nisbatan lokal relative yo‘l.
-    UNC qolib ketmasligi shart — aks holda Path mkdir //IP ga urinadi.
+    Faqat tanlangan SMB papka daraxtidagi oddiy fayllar.
+
+    Boshqa ulashuv, yon papka, symlink va junction (boshqa papkaga havola) kirmaydi.
     """
-    root = smb_root.replace("/", "\\").rstrip("\\")
-    file_path = remote_file.replace("/", "\\")
-    root_l = root.lower()
-    file_l = file_path.lower()
-    rel = ""
-    if file_l.startswith(root_l + "\\"):
-        rel = file_path[len(root) + 1 :]
-    elif file_l == root_l:
-        rel = fallback_name
-    else:
-        idx = file_l.find(root_l)
-        if idx >= 0:
-            rel = file_path[idx + len(root) :].lstrip("\\")
-        else:
-            rel = fallback_name
-    parts = [p for p in rel.replace("\\", "/").split("/") if p and p not in (".", "..")]
-    if not parts:
-        parts = [fallback_name]
-    # //IP/... yoki /abs yo‘l qochish
-    first = parts[0]
-    if first.startswith("/") or _HOST_RE.match(first) or re.match(r"^\d{1,3}(\.\d{1,3}){3}$", first):
-        parts = [fallback_name]
-    return "/".join(parts)
+    root = _norm_unc(smb_root)
+    stack = [root]
+    listing_ok = True
+    seen_dirs: set[str] = set()
+    files: list[tuple[str, str]] = []
+    while stack:
+        current = stack.pop()
+        current_key = current.casefold()
+        if current_key in seen_dirs:
+            continue
+        seen_dirs.add(current_key)
+        if current.casefold() != root.casefold() and _rel_under_unc(root, current) is None:
+            listing_ok = False
+            logger.warning("Tanlangan papkadan tashqari yo‘l tashlab ketildi: %s", current)
+            continue
+        try:
+            children = list(smbclient.scandir(current))
+        except Exception as exc:
+            if current.casefold() == root.casefold():
+                raise ValueError(f"Sinxron ochilmadi: {exc}") from exc
+            listing_ok = False
+            logger.warning("Papka o‘qilmadi %s: %s", current, exc)
+            continue
+        for child in children:
+            name = str(getattr(child, "name", "") or "")
+            if not name or name in {".", ".."} or name.startswith("."):
+                continue
+            child_path = _norm_unc(str(getattr(child, "path", "") or ""))
+            if not child_path:
+                continue
+            if _rel_under_unc(root, child_path) is None and child_path.casefold() != root.casefold():
+                logger.info("Boshqa papka o‘tkazildi: %s", child_path)
+                continue
+            is_dir = False
+            try:
+                is_dir = bool(child.is_dir(follow_symlinks=False))
+            except Exception:
+                is_dir = False
+            if is_dir:
+                if _is_reparse_dir(child):
+                    logger.info("Tarmoq havolasi o‘tkazildi (boshqa papka emas): %s", name)
+                    continue
+                stack.append(child_path)
+                continue
+            files.append((child_path, name))
+    return files, listing_ok
 
 
 def sync_remote_folder(
@@ -465,70 +595,127 @@ def sync_remote_folder(
     username: str = "",
     password: str = "",
     dest: Path,
+    country: str = "",
+    generation: int | None = None,
+    unc: str = "",
 ) -> int:
-    """Masofaviy papkadagi qo‘llab-quvvatlanadigan fayllarni lokalga nusxalaydi."""
+    """Faqat tanlangan masofaviy papkadagi fayllarni lokalga nusxalaydi."""
     import smbclient  # noqa: WPS433
 
+    if not _sync_is_current(country, generation):
+        return 0
     host = _safe_host(host)
-    _register_session(host, username, password)
+    user = (username or "").strip()
+    pwd = password if password is not None else ""
+    _register_session(host, user, pwd)
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
-    smb_root = _smb_join(host, share, remote_path) if remote_path else _smb_join(host, share)
+    smb_root = _norm_unc(_smb_join(host, share, remote_path) if remote_path else _smb_join(host, share))
+    marker = dest / _LAN_MARKER
+    source_id = unc or f"//{host}/{share}" + (f"/{remote_path}" if remote_path else "")
+
+    with _sync_lock:
+        if not _sync_is_current(country, generation):
+            return 0
+        previous = ""
+        if marker.is_file():
+            try:
+                previous = marker.read_text(encoding="utf-8").strip()
+            except OSError:
+                previous = ""
+        if previous != source_id:
+            _wipe_mirror_files(dest)
+            marker.write_text(source_id, encoding="utf-8")
+            _drop_missing_docs(dest)
 
     copied = 0
+    seen: set[str] = set()
     try:
-        walker = smbclient.walk(smb_root)
+        selected_files, listing_ok = _iter_selected_files(smbclient, smb_root)
+    except ValueError:
+        raise
     except Exception as exc:
         raise ValueError(f"Sinxron ochilmadi: {exc}") from exc
-
-    for dirpath, _dirnames, filenames in walker:
-        for name in filenames:
-            if is_junk_enqueue_name(name):
-                continue
-            suffix = Path(name).suffix.lower()
-            if suffix not in SUPPORTED_EXTENSIONS:
-                continue
-            remote_file = f"{dirpath}\\{name}" if not str(dirpath).endswith("\\") else f"{dirpath}{name}"
-            rel = _remote_rel_under_root(smb_root, remote_file, name)
-            local = dest.joinpath(*rel.split("/"))
+    for remote_file, name in selected_files:
+        if not _sync_is_current(country, generation):
+            return copied
+        if is_junk_enqueue_name(name):
+            continue
+        suffix = Path(name).suffix.lower()
+        if suffix not in SUPPORTED_EXTENSIONS:
+            continue
+        rel = _rel_under_unc(smb_root, remote_file)
+        if not rel:
+            logger.info("Tanlangan papkaga kirmaydi, o‘tkazildi: %s", remote_file)
+            continue
+        seen.add(rel)
+        local = dest.joinpath(*rel.split("/"))
+        if not _local_under_dest(dest, local.parent if local.parent != local else dest):
+            continue
+        try:
+            local.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            logger.warning("Lokal papka yaratilmadi %s: %s", local.parent, exc)
+            continue
+        if not _local_under_dest(dest, local):
+            continue
+        try:
+            st = smbclient.stat(remote_file)
+            remote_size = int(getattr(st, "st_size", 0) or 0)
+            remote_mtime = float(getattr(st, "st_mtime", 0) or 0)
+            if local.is_file() and local.stat().st_size == remote_size:
+                if abs(local.stat().st_mtime - remote_mtime) < 2:
+                    continue
+            with smbclient.open_file(remote_file, mode="rb") as src, local.open("wb") as dst:
+                shutil.copyfileobj(src, dst, length=1024 * 1024)
             try:
-                local.parent.mkdir(parents=True, exist_ok=True)
-            except OSError as exc:
-                logger.warning("Lokal papka yaratilmadi %s: %s", local.parent, exc)
-                local = dest / name
-                local.parent.mkdir(parents=True, exist_ok=True)
+                if remote_mtime:
+                    os_utime = __import__("os").utime
+                    os_utime(local, (remote_mtime, remote_mtime))
+            except OSError:
+                pass
+            copied += 1
+            if not _sync_is_current(country, generation):
+                return copied
             try:
-                st = smbclient.stat(remote_file)
-                remote_size = int(getattr(st, "st_size", 0) or 0)
-                remote_mtime = float(getattr(st, "st_mtime", 0) or 0)
-                if local.is_file() and local.stat().st_size == remote_size:
-                    if abs(local.stat().st_mtime - remote_mtime) < 2:
-                        continue
-                with smbclient.open_file(remote_file, mode="rb") as src, local.open("wb") as dst:
-                    shutil.copyfileobj(src, dst, length=1024 * 1024)
-                try:
-                    if remote_mtime:
-                        os_utime = __import__("os").utime
-                        os_utime(local, (remote_mtime, remote_mtime))
-                except OSError:
-                    pass
-                copied += 1
-                # Nusxa tugashi bilan darhol navbatga — polling kutmasin
-                try:
-                    from backend.services.watcher_service import watcher_service
+                from backend.services.watcher_service import watcher_service
 
-                    country = ""
-                    try:
-                        # dest = watched_folders/lan/{country}
-                        country = dest.name if dest.parent.name == "lan" else ""
-                    except Exception:
-                        country = ""
-                    watcher_service.enqueue_file(local, country=country)
-                except Exception as enq_exc:
-                    logger.debug("LAN enqueue: %s", enq_exc)
-            except Exception as exc:
-                logger.warning("LAN nusxa xato %s: %s", remote_file, exc)
+                watcher_service.enqueue_file(local, country=country)
+            except Exception as enq_exc:
+                logger.debug("LAN enqueue: %s", enq_exc)
+        except Exception as exc:
+            logger.warning("LAN nusxa xato %s: %s", remote_file, exc)
+
+    if listing_ok and _sync_is_current(country, generation):
+        _prune_unselected(dest, seen)
+        _drop_missing_docs(dest)
+    logger.info("LAN sync faqat tanlangan papka: %s (%s yangi fayl)", smb_root, copied)
     return copied
+
+
+def _prune_unselected(dest: Path, seen: set[str]) -> None:
+    """Lokal nusxada tanlangan papkaga kirmagan fayllarni o‘chiradi."""
+    if not dest.is_dir():
+        return
+    for path in sorted(dest.rglob("*"), key=lambda p: len(p.parts), reverse=True):
+        if not path.exists():
+            continue
+        if path.name.startswith("."):
+            continue
+        try:
+            rel = path.resolve().relative_to(dest.resolve()).as_posix()
+        except (OSError, ValueError):
+            continue
+        if path.is_file() and rel not in seen:
+            try:
+                path.unlink()
+            except OSError as exc:
+                logger.warning("Ortiqcha fayl o‘chirilmadi %s: %s", path, exc)
+        elif path.is_dir():
+            try:
+                path.rmdir()
+            except OSError:
+                pass
 
 
 def attach_lan_folder(
@@ -579,6 +766,8 @@ def attach_lan_folder(
     }
     _save_cred(country, meta)
     with _sync_lock:
+        gen = _sync_gen.get(country, 0) + 1
+        _sync_gen[country] = gen
         _active_syncs[country] = meta
     ensure_lan_sync_running()
 
@@ -591,6 +780,9 @@ def attach_lan_folder(
                 username=username,
                 password=password,
                 dest=dest,
+                country=country,
+                generation=gen,
+                unc=unc,
             )
             logger.info("LAN fon sync: %s → %s (%s fayl)", unc, dest, n)
         except Exception as exc:
@@ -610,8 +802,8 @@ def attach_lan_folder(
 
 
 def ensure_lan_sync_running() -> None:
-    """Diskdagi LAN kredensialardan sync ipini ishga tushiradi."""
-    global _sync_thread
+    """Diskdagi LAN kredensiallardan sync ipini ishga tushiradi."""
+    global _sync_thread, _sync_loop_id
     creds = _load_creds()
     with _sync_lock:
         for country, meta in creds.items():
@@ -626,15 +818,17 @@ def ensure_lan_sync_running() -> None:
                 }
         if not _active_syncs:
             return
-        if _sync_thread is not None and _sync_thread.is_alive():
-            return
+        _sync_loop_id += 1
+        loop_id = _sync_loop_id
         _sync_stop.clear()
-        _sync_thread = threading.Thread(target=_sync_loop, name="lan-smb-sync", daemon=True)
+        _sync_thread = threading.Thread(
+            target=_sync_loop, args=(loop_id,), name="lan-smb-sync", daemon=True
+        )
         _sync_thread.start()
 
 
-def _sync_loop() -> None:
-    while not _sync_stop.is_set():
+def _sync_loop(loop_id: int = 0) -> None:
+    while not _sync_stop.is_set() and loop_id == _sync_loop_id:
         with _sync_lock:
             items = list(_active_syncs.items())
         for country, meta in items:
@@ -652,10 +846,23 @@ def _sync_loop() -> None:
                     username=meta.get("username") or "",
                     password=meta.get("password") or "",
                     dest=_mirror_dir(country),
+                    country=country,
+                    generation=_sync_gen.get(country),
+                    unc=str(meta.get("unc") or ""),
                 )
             except Exception as exc:
                 logger.warning("LAN sync (%s): %s", country, exc)
         _sync_stop.wait(8.0)
+
+
+def pause_lan_sync() -> None:
+    """Joriy tarmoq nusxasini to‘xtatadi. Keyingi papka tasdig‘i qayta yoqadi."""
+    global _sync_loop_id
+    with _sync_lock:
+        _sync_loop_id += 1
+        for country in list(_active_syncs):
+            _sync_gen[country] = _sync_gen.get(country, 0) + 1
+    stop_lan_sync()
 
 
 def stop_lan_sync() -> None:

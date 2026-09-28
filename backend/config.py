@@ -611,7 +611,12 @@ RAG_CANDIDATES: int = 28
 # RRF yumshatuvchisi — 60 amaliyotda standart qiymat (birinchi o'rinlarni haddan
 # tashqari ustun qilib yubormaydi).
 RAG_RRF_K: int = 60
+# Semantik qidiruv minimal cosine (e5). Past bo'lsa — zaif parchalar LLM ni
+# «to'ldirish»ga undaydi; yuqori bo'lsa — faqat aniq moslik o'tadi.
+RAG_MIN_COSINE: float = float(os.environ.get("DOC_RAG_MIN_COSINE", "0.72"))
 LLM_TEMPERATURE: float = 0.2
+# RAG chat — past temperatura: ixtiro / «yumshoq» to'ldirish kamayadi
+RAG_CHAT_TEMPERATURE: float = float(os.environ.get("DOC_RAG_CHAT_TEMPERATURE", "0.1"))
 TRANSLATE_TEMPERATURE: float = 0.1
 SUMMARY_TEMPERATURE: float = 0.1
 

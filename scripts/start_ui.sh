@@ -45,8 +45,8 @@ echo $! > data/ui_server.pid
 sleep 2
 
 detect_lan_ip() {
-  if ip -4 addr show 2>/dev/null | grep -q "inet ${DOC_NET_LOCAL_IP:-10.0.60.10}/"; then
-    echo "${DOC_NET_LOCAL_IP:-10.0.60.10}"
+  if ip -4 addr show 2>/dev/null | grep -q "inet ${DOC_NET_LOCAL_IP:-10.0.0.42}/"; then
+    echo "${DOC_NET_LOCAL_IP:-10.0.0.42}"
     return
   fi
   hostname -I 2>/dev/null | awk '{print $1}'
@@ -61,7 +61,7 @@ if [ "$SCHEME" = "https" ]; then
   echo "URL lar (sertifikatda ikkala IP):"
   echo "  https://127.0.0.1:${PORT}"
   echo "  https://192.168.1.73:${PORT}   # home"
-  echo "  https://${DOC_NET_LOCAL_IP:-10.0.60.10}:${PORT}  # local"
+  echo "  https://${DOC_NET_LOCAL_IP:-10.0.0.42}:${PORT}  # local"
   if [ -n "${LAN_IP:-}" ] && [ "$LAN_IP" != "127.0.0.1" ]; then
     echo "  joriy: ${SCHEME}://${LAN_IP}:${PORT}"
   fi

@@ -380,7 +380,7 @@ html[data-theme="light"] .home-signal-net #home-signal-paths {
   place-items: center;
   opacity: 1;
   filter:
-    blur(1.2px)
+    blur(8px)
     drop-shadow(0 0 28px rgba(80, 190, 255, 0.35));
 }
 
@@ -413,7 +413,7 @@ html[data-theme="light"] .view-pipeline .country-glass {
 
 html[data-theme="light"] .view-pipeline .country-glass-inner {
   filter:
-    blur(1.2px)
+    blur(8px)
     drop-shadow(0 8px 24px rgba(15, 23, 42, 0.12));
 }
 
@@ -4793,6 +4793,41 @@ html[data-theme="light"] .view-pipeline .feed .card-body .col .prose:hover::-web
   display: none !important;
 }
 
+.confirm-modal {
+  z-index: 90;
+}
+
+.confirm-dialog {
+  height: auto;
+  max-height: none;
+}
+
+.confirm-folder-body {
+  padding: 8px 18px 18px;
+}
+
+.confirm-folder-name {
+  margin: 0 0 8px;
+  font-size: 1.15rem;
+  font-weight: 650;
+}
+
+.confirm-folder-path {
+  margin: 0;
+  color: var(--ink-soft);
+  word-break: break-all;
+  font-size: 0.86rem;
+}
+
+.local-folder-input {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  left: 0;
+  bottom: 0;
+}
+
 .picker-dialog {
   width: min(760px, 100%);
   height: min(88vh, 720px);
@@ -6067,8 +6102,9 @@ html[data-theme="light"] .flow-col {
   }
 
   .nav-btn {
-    padding: 6px 12px;
+    padding: 8px 12px;
     font-size: 0.88rem;
+    min-height: 40px;
   }
 }
 
@@ -6235,13 +6271,24 @@ html[data-theme="light"] .flow-col {
   .chat-sidebar {
     border-right: 0;
     border-bottom: 1px solid var(--line);
-    max-height: 38vh;
+    max-height: 28vh;
     padding: var(--space-3);
+  }
+
+  .chat-session-delete {
+    opacity: 1;
+    width: 40px;
+    height: 40px;
   }
 
   .chat-shell {
     padding: var(--space-4);
     max-width: none;
+  }
+
+  .chat-form .btn,
+  .chat-form-actions .btn {
+    min-height: 44px;
   }
 
   .pipeline-file-bar {
@@ -6276,7 +6323,8 @@ html[data-theme="light"] .flow-col {
 
 @media (max-width: 640px) {
   .topbar {
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-2) max(var(--space-3), env(safe-area-inset-right))
+      var(--space-2) max(var(--space-3), env(safe-area-inset-left));
     gap: var(--space-2);
   }
 
@@ -6300,25 +6348,54 @@ html[data-theme="light"] .flow-col {
     overflow: hidden;
   }
 
-  .nav-btn {
-    padding: 5px 10px;
-    font-size: 0.82rem;
+  .app-nav .nav-btn {
+    padding: 8px 10px;
+    font-size: 0.78rem;
+    min-height: 44px;
+    flex: 0 0 auto;
   }
 
   .icon-toggle {
-    width: 36px;
-    height: 36px;
+    width: 40px;
+    height: 40px;
   }
 
   .pill {
-    padding: 4px 8px;
-    font-size: 0.7rem;
+    padding: 6px 10px;
+    font-size: 0.72rem;
+    min-height: 36px;
   }
 
   .status-cluster .pill#pill-device {
     flex: 1 1 100%;
     max-width: 100%;
     order: 3;
+  }
+
+  #btn-sidebar {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .workspace-scroll {
+    padding-left: var(--space-3);
+    padding-right: var(--space-3);
+  }
+
+  .feed .card {
+    overflow: hidden;
+  }
+
+  .card-body,
+  .card-head {
+    min-width: 0;
+  }
+
+  .card-body p,
+  .card-body pre,
+  .meta {
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   .home-layout,
@@ -6447,12 +6524,27 @@ html[data-theme="light"] .flow-col {
 
   .app-nav {
     padding: 2px;
-    gap: 0;
+    gap: 2px;
   }
 
-  .nav-btn {
-    padding: 5px 8px;
-    font-size: 0.78rem;
+  /* Topbar: faqat ikonlar — joy tejash */
+  .app-nav .nav-btn {
+    font-size: 0;
+    letter-spacing: 0;
+    gap: 0;
+    padding: 10px 12px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .app-nav .nav-ico {
+    width: 18px;
+    height: 18px;
+  }
+
+  .app-nav .nav-ico svg {
+    width: 18px;
+    height: 18px;
   }
 
   .status-cluster {
@@ -6463,6 +6555,14 @@ html[data-theme="light"] .flow-col {
   #btn-offline {
     flex: 1 1 auto;
     justify-content: center;
+  }
+
+  .chat-sidebar {
+    max-height: 24vh;
+  }
+
+  .chat-messages {
+    padding: var(--space-3);
   }
 
   .home-banner {
@@ -6637,4 +6737,28 @@ html[data-theme="light"] .flow-col {
     opacity: 0.85;
   }
 
+}
+
+/* Touch / safe-area */
+@media (hover: none) and (pointer: coarse) {
+  .chat-session-delete {
+    opacity: 1;
+    width: 40px;
+    height: 40px;
+  }
+
+  .nav-btn,
+  .country-tabs .nav-btn,
+  .icon-toggle,
+  .btn {
+    min-height: 40px;
+  }
+}
+
+@supports (padding: max(0px)) {
+  .app {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
 }

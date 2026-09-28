@@ -2,16 +2,26 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from backend.config import BIND_HOST, PROJECT_ROOT, USE_MODEL_SERVERS, apply_worker_cuda_env
+from backend.config import (
+    BIND_HOST,
+    PROJECT_ROOT,
+    USE_MODEL_SERVERS,
+    apply_worker_cuda_env,
+    worker_cuda_visible_devices,
+)
 from backend.services.model_health import WORKER_SPECS, probe_worker
+
+logger = logging.getLogger(__name__)
 
 _SPEC_BY_ID = {s["id"]: s for s in WORKER_SPECS}
 
@@ -35,6 +45,38 @@ WORKER_START_TIMEOUTS: dict[str, float] = {
     "embed": 60.0,
 }
 
+# Ish uchun taxminiy bo‘sh VRAM (MB) — band bo‘lsa kutish / peer to‘xtatish
+WORKER_NEED_MB: dict[str, int] = {
+    "gemma": 4200,
+    "translategemma": 4200,
+    "nllb": 3800,
+    "surya": 2200,
+    "seamless": 2800,
+    "tts": 2400,
+    "embed": 0,
+}
+
+WORKER_LABELS: dict[str, str] = {
+    "gemma": "Xulosa (Gemma)",
+    "translategemma": "TranslateGemma",
+    "nllb": "Tarjima (NLLB)",
+    "surya": "OCR (Surya)",
+    "seamless": "Transkripsiya (Seamless)",
+    "tts": "Ovoz (TTS)",
+    "embed": "Embedding",
+}
+
+_ALL_GPU_WORKERS: tuple[str, ...] = (
+    "gemma",
+    "nllb",
+    "surya",
+    "translategemma",
+    "seamless",
+    "tts",
+)
+
+ProgressFn = Callable[[dict[str, Any]], None]
+
 
 def worker_spec(worker_id: str) -> dict[str, Any]:
     spec = _SPEC_BY_ID.get(worker_id)
@@ -55,21 +97,95 @@ def worker_id_for_url(url: str) -> str | None:
     return None
 
 
-def ensure_worker_ready(worker_id: str, timeout: float | None = None) -> dict[str, Any]:
+def worker_label(worker_id: str) -> str:
+    return WORKER_LABELS.get(worker_id, worker_id)
+
+
+def _gpu_index_set(raw: str | None) -> set[str]:
+    if not raw:
+        return set()
+    return {p.strip() for p in str(raw).split(",") if p.strip()}
+
+
+def workers_sharing_gpu(worker_id: str) -> set[str]:
+    """Shu worker bilan umumiy GPU indeksi bor boshqa workerlar."""
+    mine = _gpu_index_set(worker_cuda_visible_devices(worker_id))
+    if not mine:
+        return set()
+    peers: set[str] = set()
+    for wid in _ALL_GPU_WORKERS:
+        if wid == worker_id:
+            continue
+        theirs = _gpu_index_set(worker_cuda_visible_devices(wid))
+        if theirs & mine:
+            peers.add(wid)
+    return peers
+
+
+def live_gpu_peers(worker_id: str) -> list[str]:
+    """Hozir listen/ready bo‘lgan, bir xil GPU dagi peerlar."""
+    out: list[str] = []
+    for wid in sorted(workers_sharing_gpu(worker_id)):
+        try:
+            probe = probe_worker(worker_spec(wid))
+        except Exception:
+            continue
+        if probe.get("ready") or probe.get("listening"):
+            out.append(wid)
+    return out
+
+
+def stop_gpu_peers(worker_id: str) -> list[str]:
+    """Bir xil kartadagi workerlarni to‘xtatadi — VRAM bo‘shatadi."""
+    stopped: list[str] = []
+    for other in live_gpu_peers(worker_id):
+        try:
+            res = stop_worker(other)
+        except Exception as exc:
+            logger.debug("%s peer to‘xtatilmadi: %s", other, exc)
+            continue
+        if not res.get("already"):
+            stopped.append(other)
+            logger.info("%s to‘xtatildi — %s uchun VRAM", other, worker_id)
+    return stopped
+
+
+def ensure_worker_ready(
+    worker_id: str,
+    timeout: float | None = None,
+    *,
+    require_ready: bool = False,
+    on_progress: ProgressFn | None = None,
+) -> dict[str, Any]:
     """Kerak bo‘lsa workerni yoqadi va /status ready yoki /health ni kutadi."""
     if not USE_MODEL_SERVERS:
         return {"ok": True, "already": True, "action": "ensure", "mode": "in-process"}
     spec = worker_spec(worker_id)
+    label = worker_label(worker_id)
     budget = float(timeout) if timeout is not None else WORKER_START_TIMEOUTS.get(
         worker_id, 90.0
     )
+    must_ready = require_ready or worker_id in {"gemma", "translategemma"}
+
+    def _prog(pct: int, stage: str, detail: str) -> None:
+        if on_progress:
+            on_progress(
+                {
+                    "pct": pct,
+                    "stage": stage,
+                    "detail": detail,
+                    "worker": worker_id,
+                    "busy": True,
+                }
+            )
+
     probe = probe_worker(spec)
     if probe.get("ready"):
         return {"ok": True, "already": True, "action": "ensure", "worker": probe}
-    if probe.get("listening") and worker_id != "gemma":
-        # Ba'zi workerlar health ochiq, model birinchi so‘rovda yuklanadi
+    if probe.get("listening") and not must_ready:
         return {"ok": True, "already": True, "action": "ensure", "worker": probe}
 
+    _prog(18, "start", f"{label} ishga tushirilmoqda…")
     res = start_worker(worker_id, wait_s=budget)
     if res.get("ok") is False and not res.get("already"):
         return {
@@ -85,10 +201,14 @@ def ensure_worker_ready(worker_id: str, timeout: float | None = None) -> dict[st
     while time.time() < deadline:
         last = probe_worker(spec)
         if last.get("ready"):
-            return {"ok": True, "already": bool(res.get("already")), "action": "ensure", "worker": last}
-        # Port ochiq — Gemma lifespan tugamaguncha ready False bo‘lishi mumkin;
-        # health bor bo‘lsa so‘rov modelni o‘zi yuklaydi
-        if last.get("listening"):
+            _prog(35, "ready", f"{label} tayyor")
+            return {
+                "ok": True,
+                "already": bool(res.get("already")),
+                "action": "ensure",
+                "worker": last,
+            }
+        if last.get("listening") and not must_ready:
             return {
                 "ok": True,
                 "already": bool(res.get("already")),
@@ -96,6 +216,9 @@ def ensure_worker_ready(worker_id: str, timeout: float | None = None) -> dict[st
                 "worker": last,
                 "note": "listening",
             }
+        if last.get("listening") and must_ready:
+            remain = int(max(0, deadline - time.time()))
+            _prog(25, "loading", f"{label} model yuklanmoqda… ({remain}s)")
         time.sleep(1.0)
 
     err = (
@@ -108,6 +231,112 @@ def ensure_worker_ready(worker_id: str, timeout: float | None = None) -> dict[st
         "action": "ensure",
         "error": err,
         "worker": last,
+    }
+
+
+def prepare_worker_for_job(
+    worker_id: str,
+    *,
+    on_progress: ProgressFn | None = None,
+    free_peers: bool = True,
+    timeout: float | None = None,
+    force_restart: bool = False,
+) -> dict[str, Any]:
+    """
+    Ish uchun modelni tayyorlaydi:
+    1) allaqachon ready bo‘lsa — darhol
+    2) bir xil GPU dagi boshqa model bo‘lsa — xabar + to‘xtatish + VRAM kutish
+    3) kerakli modelni avto-start + ready kutish
+    """
+    if not USE_MODEL_SERVERS:
+        return {"ok": True, "already": True, "action": "prepare", "mode": "in-process"}
+
+    label = worker_label(worker_id)
+
+    def _prog(pct: int, stage: str, detail: str) -> None:
+        if on_progress:
+            on_progress(
+                {
+                    "pct": pct,
+                    "stage": stage,
+                    "detail": detail,
+                    "worker": worker_id,
+                    "busy": True,
+                }
+            )
+
+    try:
+        spec = worker_spec(worker_id)
+    except KeyError:
+        return {"ok": False, "action": "prepare", "error": f"Noma'lum model: {worker_id}"}
+
+    if force_restart:
+        _prog(3, "restart", f"{label} qayta ishga tushirilmoqda…")
+        try:
+            stop_worker(worker_id)
+        except Exception as exc:
+            logger.debug("force restart stop: %s", exc)
+        time.sleep(0.6)
+
+    probe = probe_worker(spec)
+    if probe.get("ready") and not force_restart:
+        _prog(40, "ready", f"{label} tayyor — ish bajarilmoqda…")
+        return {"ok": True, "already": True, "action": "prepare", "worker": probe}
+
+    stopped: list[str] = []
+    if free_peers:
+        peers = live_gpu_peers(worker_id)
+        if peers:
+            names = ", ".join(worker_label(p) for p in peers)
+            _prog(
+                5,
+                "gpu_free",
+                f"Videokarta band ({names}). Bo‘shatilmoqda — keyin {label} ishga tushadi…",
+            )
+            stopped = stop_gpu_peers(worker_id)
+            need = int(WORKER_NEED_MB.get(worker_id, 2800) or 0)
+            if need > 0:
+                from backend.services.gpu_guard import wait_for_gpus
+
+                def _on_wait(info: dict[str, Any]) -> None:
+                    remain = int(info.get("remain_s") or 0)
+                    _prog(
+                        10,
+                        "gpu_wait",
+                        f"Videokarta bo‘shashi kutilmoqda… ({remain}s) — keyin {label}",
+                    )
+
+                wait_for_gpus(need_mb=need, timeout_s=120.0, on_wait=_on_wait)
+
+    _prog(15, "start", f"{label} ishga tushirilmoqda…")
+    res = ensure_worker_ready(
+        worker_id,
+        timeout=timeout,
+        require_ready=True,
+        on_progress=on_progress,
+    )
+    if not res.get("ok"):
+        # Bir marta majburiy qayta start
+        if not force_restart:
+            _prog(12, "restart", f"{label} javob bermadi — qayta urinilmoqda…")
+            try:
+                stop_worker(worker_id)
+            except Exception:
+                pass
+            time.sleep(0.8)
+            res = ensure_worker_ready(
+                worker_id,
+                timeout=timeout,
+                require_ready=True,
+                on_progress=on_progress,
+            )
+        if not res.get("ok"):
+            return {**res, "action": "prepare", "stopped_peers": stopped}
+    _prog(40, "ready", f"{label} tayyor — ish bajarilmoqda…")
+    return {
+        **res,
+        "action": "prepare",
+        "stopped_peers": stopped,
     }
 
 
@@ -177,7 +406,25 @@ def start_worker(worker_id: str, wait_s: float | None = None) -> dict[str, Any]:
         raise RuntimeError("Modellar asosiy jarayonda — alohida worker yo‘q")
     spec = worker_spec(worker_id)
     if _port_busy(spec["port"]):
-        return {"ok": True, "already": True, "action": "start", "worker": probe_worker(spec)}
+        probe = probe_worker(spec)
+        # Port ochiq, lekin health/ready yo‘q — jarayon tiqilib/o‘lik
+        if probe.get("ready") or probe.get("listening"):
+            return {"ok": True, "already": True, "action": "start", "worker": probe}
+        logger.warning(
+            "%s :%s band, lekin javob bermayapti — qayta ishga tushiriladi",
+            worker_id,
+            spec["port"],
+        )
+        try:
+            stop_worker(worker_id)
+        except Exception as exc:
+            logger.debug("Broken worker stop: %s", exc)
+        time.sleep(0.8)
+        if _port_busy(spec["port"]):
+            # Hali ham band — majburan o‘chirish
+            for pid in _pids_on_port(spec["port"]):
+                _signal_pid(pid, signal.SIGKILL)
+            time.sleep(0.5)
 
     venv_py = PROJECT_ROOT / ".venv" / "bin" / "python"
     py = venv_py if venv_py.is_file() else Path(sys.executable)

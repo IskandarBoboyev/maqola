@@ -31,6 +31,7 @@ class ProcessIn(LoadIn):
 class ChatIn(LoadIn):
     question: str = Field(..., min_length=1)
     context: str = ""
+    prior_question: str = ""
 
 
 class CompleteIn(LoadIn):
@@ -120,7 +121,11 @@ def complete(body: CompleteIn) -> dict:
 def chat(body: ChatIn) -> dict:
     try:
         llm_service.ensure_loaded(body.model_key, body.quantization)
-        reply = llm_service.answer_with_context(body.question, body.context)
+        reply = llm_service.answer_with_context(
+            body.question,
+            body.context,
+            prior_question=body.prior_question or "",
+        )
     except Exception as exc:
         raise HTTPException(500, str(exc)[:800]) from exc
     return {"reply": reply}

@@ -116,8 +116,10 @@ _YEAR_RANGE = re.compile(
 _CLOCK = re.compile(r"\b(\d{1,2}):(\d{2})\b")
 _DIGIT_ASR = re.compile(r"\b(\d{1,4})\s*[-–]?\s*(asr\w*)\b", re.IGNORECASE)
 _MONTH_ALT = (
-    "yanvar|fevral|mart|aprel|may|iyun|iyul|avgust|sentabr|oktabr|noyabr|dekabr"
+    "yanvar|fevral|mart|aprel|may|iyun|iyul|avgust|sentyabr|sentabr|"
+    "oktyabr|oktabr|noyabr|dekabr"
 )
+_MONTH_CANON = {"sentyabr": "sentabr", "oktyabr": "oktabr"}
 _DIGIT_MONTH = re.compile(
     rf"\b(\d{{1,2}})\s*[-–]?\s*({_MONTH_ALT})\b",
     re.IGNORECASE,
@@ -288,12 +290,33 @@ def _spell_year_range(match: re.Match[str]) -> str:
     return f"{number_to_words(str(start))} yildan {number_to_words(str(end))} yilgacha"
 
 
+_BROKEN_TOQQAZ = re.compile(rf"\bto{_APOS_RE}qqaz\b", re.IGNORECASE)
+_BROKEN_TOQQI = re.compile(
+    rf"\bto{_APOS_RE}qqi(?=\s+(?:{_MONTH_ALT}|oyi\w*))",
+    re.IGNORECASE,
+)
+_BROKEN_YILLIGI = re.compile(r"\byillig(?:ing|ining)\b", re.IGNORECASE)
+_MISSING_MING_BEFORE_TOQQIZ = re.compile(
+    rf"\bbir(?=\s+to{_APOS_RE}qqiz\s+yuz\b)",
+    re.IGNORECASE,
+)
+
+
+def _canon_month(name: str) -> str:
+    low = (name or "").lower()
+    return _MONTH_CANON.get(low, low)
+
+
 def repair_number_words(text: str) -> str:
-    """Model 'toʻqqiz yuz'ni 'toʻq' / 'toʻqiz' qilib yozib yuborganini tuzatadi."""
+    """Model 'toʻqqiz yuz'ni 'toʻq' / 'toʻqqaz' / 'toʻqqi' qilib yozib yuborganini tuzatadi."""
     if not (text or "").strip():
         return text or ""
     out = _BROKEN_TOQ_TENS.sub(f"to{_O}qqiz yuz", text)
+    out = _BROKEN_TOQQAZ.sub(f"to{_O}qqiz", out)
+    out = _BROKEN_TOQQI.sub(f"to{_O}qqizinchi", out)
     out = _BROKEN_TOQIZ.sub(f"to{_O}qqiz", out)
+    out = _BROKEN_YILLIGI.sub("yilining", out)
+    out = _MISSING_MING_BEFORE_TOQQIZ.sub("bir ming", out)
     out = _MISSING_BIR_MING.sub(r"bir ming \1 yildan bir ming", out)
     out = _BROKEN_ASR.sub(rf"o{_O}n to{_O}qqizinchi \1", out)
     return out
@@ -303,7 +326,7 @@ def _spell_digit_month(match: re.Match[str]) -> str:
     day = int(match.group(1))
     if not 1 <= day <= 31:
         return match.group(0)
-    return f"{ordinal_uz(day)} {match.group(2).lower()}"
+    return f"{ordinal_uz(day)} {_canon_month(match.group(2))}"
 
 
 def _spell_digit_marta(match: re.Match[str]) -> str:
@@ -333,7 +356,7 @@ def ensure_ordinal_dates(text: str) -> str:
         }:
             cards[key] = ordinal
 
-    month_re = "|".join(_MONTHS[1:])
+    month_re = _MONTH_ALT
     for card in sorted(cards.keys(), key=len, reverse=True):
         if not card.strip():
             continue
@@ -342,7 +365,10 @@ def ensure_ordinal_dates(text: str) -> str:
         esc = _APOS_RE.join(re.escape(p) for p in parts if p is not None)
         esc = esc.replace(r"\ ", r"\s+")
         pat_m = re.compile(rf"\b{esc}\s+({month_re})\b", re.IGNORECASE)
-        text = pat_m.sub(lambda m, o=cards[card]: f"{o} {m.group(1).lower()}", text)
+        text = pat_m.sub(
+            lambda m, o=cards[card]: f"{o} {_canon_month(m.group(1))}",
+            text,
+        )
         pat_t = re.compile(rf"\b{esc}\s+(marta)\b", re.IGNORECASE)
         text = pat_t.sub(lambda m, o=cards[card]: f"{o} {m.group(1).lower()}", text)
     return text

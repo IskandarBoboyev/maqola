@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="dark light" />
   <title>Maxsus sunʼiy intellekt platformasi</title>
-  <link rel="stylesheet" href="/static/css/style.css?v=20260917c" />
-  <link rel="stylesheet" href="/static/css/ai-workspace.css?v=20260917c" />
+  <link rel="stylesheet" href="/static/css/style.css?v=20260928b" />
+  <link rel="stylesheet" href="/static/css/ai-workspace.css?v=20260917r" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,650;1,9..40,400&display=swap" rel="stylesheet" />
@@ -87,23 +87,23 @@
 
       <div class="topbar-right">
         <nav class="app-nav" aria-label="Asosiy bo‘limlar">
-          <button type="button" class="nav-btn is-active" data-view="home">
+          <button type="button" class="nav-btn is-active" data-view="home" aria-label="Kirish" title="Kirish">
             <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z"/></svg></span>
             Kirish
           </button>
-          <button type="button" class="nav-btn" data-view="pipeline">
+          <button type="button" class="nav-btn" data-view="pipeline" aria-label="Pipeline" title="Pipeline">
             <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h7v3H4zM13 7h7v3h-7zM4 14h7v3H4zM13 14h7v3h-7z"/><path d="M11 8.5h2M11 15.5h2"/></svg></span>
             Pipeline
           </button>
-          <button type="button" class="nav-btn" data-view="flow">
+          <button type="button" class="nav-btn" data-view="flow" aria-label="Jarayon" title="Jarayon">
             <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h10M5 18h7"/></svg></span>
             Jarayon
           </button>
-          <button type="button" class="nav-btn" data-view="chat">
+          <button type="button" class="nav-btn" data-view="chat" aria-label="Chat" title="Chat">
             <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 6h14v9H9l-4 3V6z"/></svg></span>
             Chat
           </button>
-          <button type="button" class="nav-btn" data-view="studio">
+          <button type="button" class="nav-btn" data-view="studio" aria-label="AI xizmatlar" title="AI xizmatlar">
             <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/><circle cx="12" cy="12" r="3.2"/><path d="M9.5 9.5 8 8M14.5 14.5 16 16"/></svg></span>
             AI xizmatlar
           </button>
@@ -122,6 +122,7 @@
           </button>
           <span class="pill" id="pill-device">Qurilma…</span>
           <span class="pill" id="pill-queue">Navbat: 0</span>
+          <button type="button" class="btn btn-tiny btn-stop" id="btn-stop-queue" hidden>To‘xtatish</button>
           <button
             type="button"
             class="pill pill-offline is-unknown"
@@ -413,27 +414,27 @@
             </div>
           </div>
           <nav class="aws-rail-nav" id="aws-rail-nav">
-            <button type="button" class="aws-rail-btn" data-aws-mod="denoise">
+            <button type="button" class="aws-rail-btn" data-aws-mod="denoise" aria-label="Shovqin tozalash" title="Shovqin tozalash">
               <span class="aws-rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 14v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/><path d="M8 10c1.5-3 6.5-3 8 0"/><path d="M12 4v7"/></svg></span>
               Shovqin tozalash
             </button>
-            <button type="button" class="aws-rail-btn" data-aws-mod="transcribe">
+            <button type="button" class="aws-rail-btn" data-aws-mod="transcribe" aria-label="Transkripsiya" title="Transkripsiya">
               <span class="aws-rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
               Transkripsiya
             </button>
-            <button type="button" class="aws-rail-btn" data-aws-mod="live">
+            <button type="button" class="aws-rail-btn" data-aws-mod="live" aria-label="Ovoz tarjimasi" title="Ovoz tarjimasi">
               <span class="aws-rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><circle cx="19" cy="6" r="2"/></svg></span>
               Ovoz tarjimasi
             </button>
-            <button type="button" class="aws-rail-btn" data-aws-mod="ocr">
+            <button type="button" class="aws-rail-btn" data-aws-mod="ocr" aria-label="Matn ajratish" title="Matn ajratish">
               <span class="aws-rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 15l2.2-3 2 2.2L15 11l3 4"/></svg></span>
               Matn ajratish
             </button>
-            <button type="button" class="aws-rail-btn" data-aws-mod="docqa">
+            <button type="button" class="aws-rail-btn" data-aws-mod="docqa" aria-label="Fayl suhbat" title="Fayl suhbat">
               <span class="aws-rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></span>
               Fayl suhbat
             </button>
-            <button type="button" class="aws-rail-btn" data-aws-mod="translate">
+            <button type="button" class="aws-rail-btn" data-aws-mod="translate" aria-label="Tarjima" title="Tarjima">
               <span class="aws-rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h9M8 6c0 6-4 10-6 12M12 6c0 4-1.5 7-4 9"/><path d="M14 13h7l-3.5 8h-2L14 13Z"/></svg></span>
               Tarjima
             </button>
@@ -811,7 +812,7 @@
         <div class="picker-list" id="picker-list" role="list"></div>
       </div>
       <div class="picker-footer">
-        <button type="button" class="btn btn-tiny" id="btn-upload-file" title="Shu kompyuterdan papka tanlash">Brauzerdan papka</button>
+        <button type="button" class="btn btn-tiny" id="btn-upload-file" title="Shu kompyuterdagi papkani tanlash">Shu kompyuterdan</button>
         <button type="button" class="btn btn-primary" id="btn-use-folder">Tanlash</button>
       </div>
     </div>
@@ -892,15 +893,34 @@
 
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
+  <div class="picker-modal confirm-modal" id="confirm-folder-modal" hidden>
+    <div class="picker-dialog confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-folder-title">
+      <div class="picker-dialog-head">
+        <div class="picker-dialog-titles">
+          <h3 id="confirm-folder-title">Papkani tasdiqlang</h3>
+          <p class="picker-hint">Siz shunday papka tanladingiz:</p>
+        </div>
+      </div>
+      <div class="confirm-folder-body">
+        <p class="confirm-folder-name" id="confirm-folder-name"></p>
+        <p class="confirm-folder-path" id="confirm-folder-path"></p>
+      </div>
+      <div class="picker-footer">
+        <button type="button" class="btn btn-tiny" id="confirm-folder-no">Bekor qilish</button>
+        <button type="button" class="btn btn-primary" id="confirm-folder-yes">Tasdiqlash</button>
+      </div>
+    </div>
+  </div>
+
   <input
     type="file"
     id="file-input"
-    hidden
+    class="local-folder-input"
     webkitdirectory
     directory
     multiple
   />
-  <script src="/static/js/app.js?v=20260917c"></script>
+  <script src="/static/js/app.js?v=20260928c"></script>
   <script src="/static/js/ai-workspace.js?v=20260917c"></script>
 </body>
 </html>

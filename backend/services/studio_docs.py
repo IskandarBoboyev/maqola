@@ -182,12 +182,18 @@ def extract_text_from_path(path: Path, *, heavy: bool = True) -> str:
     if suffix in AUDIO_EXTENSIONS | {".mp4", ".mkv", ".webm", ".mov"}:
         if not heavy:
             return ""
+        from backend.services.job_progress import progress_callback
+        from backend.services.worker_control import prepare_worker_for_job
         from backend.services.seamless_rpc import seamless_rpc
 
-        st = seamless_rpc.status()
-        if not st.get("ready"):
+        ready = prepare_worker_for_job(
+            "seamless",
+            on_progress=progress_callback("studio_extract"),
+            free_peers=True,
+        )
+        if not ready.get("ok"):
             raise RuntimeError(
-                st.get("error") or "Transkripsiya xizmati tayyor emas"
+                ready.get("error") or "Transkripsiya xizmati tayyor emas"
             )
         return (seamless_rpc.transcribe(path, "auto", "") or "").strip()
 
@@ -199,6 +205,9 @@ def extract_text_from_path(path: Path, *, heavy: bool = True) -> str:
         return (ocr_parser.extract(path, engine="surya") or "").strip()
 
     if suffix == ".pdf":
+        if not heavy:
+            # Yuklash javobi tez bo‘lsin — faqat matn qatlami; OCR fonda.
+            return (ocr_parser._extract_pdf_digital(path) or "").strip()
         # Matn qatlami tez; skaner — Surya (GPU navbati bilan)
         return (ocr_parser.extract(path, engine="surya") or "").strip()
 

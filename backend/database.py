@@ -591,6 +591,25 @@ def delete_document(doc_id: int) -> bool:
     return True
 
 
+def delete_absent_documents_under(root: str) -> int:
+    """Kuzatuv papkasida endi yo‘q bo‘lgan fayllarning yozuvlarini o‘chiradi."""
+    if not root:
+        return 0
+    clause, extra = _sql_under_root(root)
+    with get_connection() as conn:
+        rows = conn.execute(
+            f"SELECT id, filepath FROM documents WHERE {clause}",
+            extra,
+        ).fetchall()
+        stale = [
+            int(row["id"])
+            for row in rows
+            if not Path(str(row["filepath"] or "")).is_file()
+        ]
+        _delete_document_ids(conn, stale)
+    return len(stale)
+
+
 def sync_country_documents(country: str, root: str) -> None:
     """Shu davlatdagi yozuvlarni faqat biriktirilgan yo'lga moslashtiradi.
 
@@ -822,6 +841,34 @@ def upsert_pending_document(
             "SELECT * FROM documents WHERE filepath = ?", (filepath,)
         ).fetchone()
         return _row_to_dict(row)  # type: ignore[return-value]
+
+
+def cancel_pending_documents(message: str = "To‘xtatildi") -> list[int]:
+    """Navbatda kutayotgan hujjatlarni to‘xtatilgan holatga o‘tkazadi.
+
+    Hozir ishlanayotgan (`processing`) yozuvga tegilmaydi — uni pipeline o‘zi yopadi.
+    """
+    now = _utc_now()
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT id FROM documents WHERE status = 'pending'"
+        ).fetchall()
+        ids = [int(row["id"]) for row in rows]
+        if not ids:
+            return []
+        marks = ",".join("?" * len(ids))
+        conn.execute(
+            f"""
+            UPDATE documents
+            SET status = 'error',
+                pipeline_stage = 'error',
+                error_message = ?,
+                updated_at = ?
+            WHERE id IN ({marks})
+            """,
+            (message, now, *ids),
+        )
+    return ids
 
 
 def list_pending_documents() -> list[dict[str, Any]]:
@@ -1541,19 +1588,35 @@ def rag_vector_count(country: str | None = None) -> int:
 
 
 def search_rag_chunks(query: str, limit: int = 4, country: str | None = None) -> list[dict[str, Any]]:
-    """FTS5 (yoki LIKE) orqali RAG bo'laklarini qidiradi — davlat bo'yicha."""
+    """FTS5 (yoki LIKE) orqali RAG bo'laklarini qidiradi — davlat bo'yicha.
+
+    Muhim: stop-so'zlar va qisqa tokenlar tashlanadi; FTS da AND ishlatiladi —
+    aks holda «nima/qanday» kabi so'zlar istalgan hujjatni olib kelib,
+    LLM gallyutsinatsiya qiladi.
+    """
     import re
 
+    stop = {
+        "nima", "qanday", "qayerda", "qachon", "kim", "nega", "uchun", "bilan",
+        "bo'yicha", "boyicha", "haqida", "asarida", "deb", "bu", "shu", "u",
+        "va", "yoki", "ham", "mi", "chi", "the", "what", "how", "when", "where",
+        "who", "why", "about", "with", "from", "that", "this", "are", "is",
+        "was", "were", "что", "как", "где", "когда", "кто", "почему", "это",
+        "для", "про", "или", "и",
+    }
     tokens = re.findall(r"[\w\u0400-\u04FF'-]+", query, flags=re.UNICODE)
-    tokens = [t for t in tokens if len(t) >= 2]
-    if not tokens:
+    tokens = [t for t in tokens if len(t) >= 3 and t.casefold() not in stop]
+    # Uzunroq tokenlar aniqroq — birinchi navbatda ular
+    significant = [t for t in tokens if len(t) >= 4] or tokens
+    if not significant:
         return []
 
     fts_parts = []
-    for tok in tokens:
+    for tok in significant[:8]:
         safe = tok.replace('"', '""')
         fts_parts.append(f'"{safe}"*')
-    fts_q = " OR ".join(fts_parts)
+    # AND: barcha muhim so'zlar bo'lakda bo'lishi shart
+    fts_q = " AND ".join(fts_parts)
     country_sql = " AND d.country = ?" if country else ""
     country_params: tuple[Any, ...] = (country,) if country else ()
 
@@ -1582,26 +1645,29 @@ def search_rag_chunks(query: str, limit: int = 4, country: str | None = None) ->
             except sqlite3.OperationalError:
                 rows = []
         if not rows:
-            likes = []
+            # LIKE: kamida 2 ta muhim token (yoki 1 ta bo'lsa u) mos kelishi kerak
+            need = min(2, len(significant))
             like_params: list[Any] = []
-            for tok in tokens[:8]:
+            likes = []
+            for tok in significant[:8]:
                 likes.append("c.content LIKE ?")
                 like_params.append(f"%{tok}%")
-            like_sql = " OR ".join(likes) if likes else "1=0"
+            like_sql = " + ".join(
+                f"(CASE WHEN {cond} THEN 1 ELSE 0 END)" for cond in likes
+            )
             rows = conn.execute(
                 f"""
                 SELECT c.id, c.document_id, c.chunk_index, c.content, c.source,
                        d.filename, d.country, 0 AS score
                 FROM rag_chunks c
                 JOIN documents d ON d.id = c.document_id
-                WHERE ({like_sql} OR d.filename LIKE ?){country_sql}
+                WHERE ({like_sql}) >= ?{country_sql}
                 ORDER BY c.document_id DESC, c.chunk_index ASC
                 LIMIT ?
                 """,
-                (*like_params, f"%{tokens[0]}%", *country_params, limit),
+                (*like_params, need, *country_params, limit),
             ).fetchall()
-        if not rows:
-            rows = _recent_rag_rows(conn, country, limit)
+        # Moslik topilmasa bo'sh — so'nggi hujjatlarni majburan bermaymiz
     return [_row_to_dict(r) for r in rows]  # type: ignore[misc]
 
 
@@ -1662,6 +1728,42 @@ def rag_stats(country: str | None = None) -> dict[str, int]:
         "vectors": int(vectors["c"]) if vectors else 0,
         "by_country": by_country,
     }
+
+
+def list_rag_documents(country: str | None = None, limit: int = 30) -> list[dict[str, Any]]:
+    """RAG indeksidagi hujjatlar: id, filename, summary, country (qisqa katalog)."""
+    where = "WHERE c.country = ?" if country else ""
+    params: list[Any] = [country] if country else []
+    params.append(max(1, min(int(limit), 100)))
+    with get_connection() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT c.document_id AS id,
+                   c.country AS country,
+                   COALESCE(
+                     (SELECT d.filename FROM documents d WHERE d.id = c.document_id),
+                     'hujjat-' || c.document_id
+                   ) AS filename,
+                   COALESCE(
+                     (SELECT d.summary FROM documents d WHERE d.id = c.document_id),
+                     ''
+                   ) AS summary,
+                   COALESCE(
+                     (SELECT SUBSTR(c2.content, 1, 280) FROM rag_chunks c2
+                      WHERE c2.document_id = c.document_id
+                      ORDER BY c2.chunk_index ASC LIMIT 1),
+                     ''
+                   ) AS snippet
+            FROM rag_chunks c
+            {where}
+            GROUP BY c.document_id, c.country
+            ORDER BY c.document_id DESC
+            LIMIT ?
+            """,
+            params,
+        ).fetchall()
+    return [_row_to_dict(r) for r in rows]
+
 
 
 def dump_json(data: Any) -> str:

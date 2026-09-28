@@ -1155,7 +1155,7 @@
   }
 
   .aws-docqa-chat {
-    min-height: 360px;
+    min-height: min(360px, 50vh);
   }
 }
 
@@ -1219,34 +1219,231 @@
   opacity: 1;
 }
 
+/* ========== Responsive: AI workspace ========== */
+
 @media (max-width: 980px) {
   .aws-shell {
     grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .aws-rail {
     border-right: 0;
     border-bottom: 1px solid var(--line);
+    padding: var(--space-3);
+    gap: var(--space-2);
+    flex-shrink: 0;
+  }
+
+  .aws-rail-brand {
+    padding: 2px 4px;
+  }
+
+  .aws-rail-foot {
+    display: none;
   }
 
   .aws-rail-nav {
     flex-direction: row;
-    flex-wrap: wrap;
-    overflow: visible;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+    padding-bottom: 2px;
+  }
+
+  .aws-rail-nav::-webkit-scrollbar {
+    display: none;
   }
 
   .aws-rail-btn {
     width: auto;
+    flex: 0 0 auto;
+    min-height: 42px;
+    padding: 8px 12px;
+    white-space: nowrap;
+  }
+
+  .aws-main {
+    padding: var(--space-3) var(--space-4);
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
   }
 
   .aws-cards,
   .aws-asr-layout,
   .aws-ocr-split,
-  .aws-nllb-split {
+  .aws-nllb-split,
+  .aws-ab-grid {
     grid-template-columns: 1fr;
   }
 
   .aws-nllb-swap {
     justify-self: center;
+  }
+
+  .aws-action-bar .btn-primary {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .aws-asr-layout,
+  .aws-ocr-split,
+  .aws-nllb-split {
+    min-height: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .aws-rail {
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .aws-rail-brand strong {
+    font-size: 0.85rem;
+  }
+
+  .aws-rail-brand small {
+    display: none;
+  }
+
+  .aws-rail-btn {
+    min-height: 44px;
+    padding: 8px 10px;
+    font-size: 0.8rem;
+  }
+
+  .aws-rail-ico {
+    width: 26px;
+    height: 26px;
+  }
+
+  .aws-main {
+    padding: var(--space-3);
+  }
+
+  .aws-hero-head h2,
+  .aws-panel-head h2 {
+    font-size: 1.15rem;
+  }
+
+  .aws-lead {
+    font-size: 0.88rem;
+  }
+
+  .aws-cards {
+    gap: var(--space-2);
+    margin-top: var(--space-3);
+  }
+
+  .aws-card {
+    padding: 12px;
+  }
+
+  .aws-panel-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .aws-metrics {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .aws-action-bar,
+  .aws-drop-actions,
+  .aws-export,
+  .aws-transport {
+    gap: 8px;
+  }
+
+  .aws-action-bar .btn,
+  .aws-drop-actions .btn {
+    flex: 1 1 calc(50% - 8px);
+    min-width: 0;
+    min-height: 44px;
+  }
+
+  .aws-action-bar .btn-primary {
+    flex: 1 1 100%;
+  }
+
+  .aws-docqa-chat {
+    min-height: 240px;
+  }
+
+  .aws-docqa-form {
+    flex-wrap: wrap;
+  }
+
+  .aws-docqa-form input {
+    flex: 1 1 100%;
+    min-height: 44px;
+  }
+
+  .aws-docqa-form .btn {
+    flex: 1 1 auto;
+    min-height: 44px;
+  }
+
+  .aws-wave-head {
+    flex-wrap: wrap;
+  }
+
+  .aws-wave {
+    max-width: 100%;
+    height: auto;
+  }
+
+  .aws-busy-banner {
+    font-size: 0.82rem;
+    padding: 8px 10px;
+  }
+
+  .aws-asr-toolbar {
+    padding: 8px 10px;
+  }
+
+  .aws-lang-row {
+    width: 100%;
+  }
+
+  .aws-lang-row select,
+  .aws-lang-row .btn {
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 480px) {
+  .aws-rail-btn {
+    padding: 10px;
+    gap: 0;
+    font-size: 0;
+    min-width: 44px;
+  }
+
+  .aws-rail-btn .aws-rail-ico {
+    width: 28px;
+    height: 28px;
+  }
+
+  .aws-rail-btn .aws-rail-ico svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .aws-card-tag {
+    font-size: 0.68rem;
+  }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .aws-rail-btn,
+  .aws-card,
+  .aws-action-bar .btn,
+  .aws-drop-actions .btn {
+    min-height: 44px;
   }
 }

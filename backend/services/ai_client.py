@@ -652,13 +652,13 @@ class AIServiceClient:
                     {
                         "role": "system",
                         "content": (
-                            "Siz hujjat xulosasini qisqa, aniq va o‘zbek tilida yozasiz. "
-                            "Joy nomlari o‘zbekcha: Eron (Iron/Iran emas), Tojikiston. "
-                            "Kun va tartib raqamlarini -chi bilan yozing: "
-                            "o‘n birinchi mart, uchinchi marta."
+                            "Siz hujjat xulosasini to‘liq gaplar bilan, o‘zbek tilida yozasiz. "
+                            "Joy nomlari o‘zbekcha: Eron (Iron/Iran emas), Tojikiston, BMT. "
+                            "Sana va yilni matndagi raqam bilan yozing: 1993-yil 29-sentabr. "
+                            "Yilni so‘z bilan yozmang. Matnda yo‘q kun va voqeani qo‘shmang."
                         ),
                     },
-                    {"role": "user", "content": f"Quyidagi matnning xulosasini yozing:\n\n{clipped}"},
+                    {"role": "user", "content": f"Quyidagi matnning xulosasini 5-8 ta to‘liq gapda yozing. Sanalarni raqam bilan qoldiring:\n\n{clipped}"},
                 ],
             }
         elif _looks_openai(url) or "/chat/completions" in url:
@@ -668,47 +668,90 @@ class AIServiceClient:
                     {
                         "role": "system",
                         "content": (
-                            "Siz hujjat xulosasini qisqa, aniq va o‘zbek tilida yozasiz. "
-                            "Joy nomlari o‘zbekcha: Eron (Iron/Iran emas), Tojikiston. "
-                            "Kun va tartib raqamlarini -chi bilan yozing: "
-                            "o‘n birinchi mart, uchinchi marta."
+                            "Siz hujjat xulosasini to‘liq gaplar bilan, o‘zbek tilida yozasiz. "
+                            "Joy nomlari o‘zbekcha: Eron (Iron/Iran emas), Tojikiston, BMT. "
+                            "Sana va yilni matndagi raqam bilan yozing: 1993-yil 29-sentabr. "
+                            "Yilni so‘z bilan yozmang. Matnda yo‘q kun va voqeani qo‘shmang."
                         ),
                     },
-                    {"role": "user", "content": f"Quyidagi matnning xulosasini yozing:\n\n{clipped}"},
+                    {"role": "user", "content": f"Quyidagi matnning xulosasini 5-8 ta to‘liq gapda yozing. Sanalarni raqam bilan qoldiring:\n\n{clipped}"},
                 ],
                 "max_tokens": min(2048, max(256, limit // 4)),
                 "temperature": 0.2,
             }
         else:
-            payload = {
-                "text": clipped,
-                "model": model,
-                "model_key": model,
-                "task": "summarize",
-                "context_limit": limit,
-            }
+            # Gemma /summarize eski promptni o'zida saqlaydi va yilni so'z bilan buzadi.
+            # /complete so'rovdagi qoidani oladi.
+            if url.rstrip("/").endswith("/summarize"):
+                url = _join(_origin(url), "/complete")
+                payload = {
+                    "system": (
+                        "Faqat o'zbek lotin alifbosida yoz. To'liq, tugallangan gaplar. "
+                        "Sana va yilni MATNDAGI RAQAM bilan yoz: «1993-yil 29-sentabr», "
+                        "«1997-yil iyun». Yilni so'z bilan yozma. "
+                        "Matnda yo'q kun, oy, tashkilot va voqeani qo'shma. "
+                        "Nutq, tashrif yoki qo'shilishni boshqa voqeaga almashtirma. "
+                        "Joy nomlari: Eron, Tojikiston, BMT."
+                    ),
+                    "user": (
+                        "Quyidagi matnning qisqacha mazmunini 5-8 ta to'liq gapda yoz. "
+                        "Sanalarni raqam bilan, matndagidek qoldir.\n\n"
+                        f"{clipped}\n\nXulosa:"
+                    ),
+                    "model": model,
+                    "model_key": model,
+                    "max_new_tokens": 512,
+                }
+            else:
+                payload = {
+                    "text": clipped,
+                    "model": model,
+                    "model_key": model,
+                    "task": "summarize",
+                    "context_limit": limit,
+                }
         data = _http_json(url, payload, api_key=cfg["api_key"], timeout=MODEL_RPC_TIMEOUT)
         return _extract_text(data, ("summary", "text", "result", "content", "output"))
 
-    def chat(self, question: str, context: str, country: str = "") -> str:
+    def chat(
+        self,
+        question: str,
+        context: str,
+        country: str = "",
+        *,
+        prior_question: str = "",
+    ) -> str:
         cfg = _require(self.config("summarization", country=country))
         model = cfg.get("model") or ""
         url = _resolve_url(cfg["endpoint"], "chat", model)
+        from backend.config import RAG_CHAT_TEMPERATURE
+
         system = (
-            "Siz hujjatlar bazasi bo'yicha chuqur va aniq javob beradigan "
-            "yordamchisiz. Faqat berilgan kontekstga tayaning; yo'q narsani "
-            "o'ylab topmang. Muhim faktlar, raqamlar, sanalar va sabablarni "
-            "ochib bering. Kerak bo'lsa qisqa xatboshi yoki nuqtali ro'yxat "
-            "ishlating. Kontekst yetmasa, nima yetishmasligini ayting. "
+            "Siz FAQAT hujjatlar RAG KONTEKSTi bo'yicha javob berasiz. "
+            "Ensiklopediya EMASSIZ. Kontekstda yo'q fakt, sabab, sana, "
+            "ism yoki raqamni o'ylab yozmang. Javob BITTA paragraf: "
+            "savolga tegishli faktlarni 2–5 to'liq gapda yig'ing. Ro'yxat "
+            "va sarlavha yasamang. Sana va yilni kontekstdagi raqam bilan "
+            "yozing, so'zga aylantirmang. «SAVOLGA ENG MOS JUMLAR» va shu "
+            "savolni tushuntiradigan qo'shni jumlalardan foydalaning; "
+            "aloqasiz bosh jumlani ko'chirmang. Aniq javob bo'lmasa: "
+            "«Iltimos, ma'lumotlar asosida aniq savol bering — men aniq "
+            "savolga aniq faktlar bilan javob berishga mo‘ljallanganman.» "
             "Javobni savol tilida yozing."
         )
+        prior = (prior_question or "").strip()
+        prior_block = f"Oldingi savol: {prior}\n" if prior else ""
         user = (
-            f"Kontekst:\n{context}\n\n"
-            f"Savol: {question}\n\n"
-            "Kontekst asosida batafsil, tushunarli va to'liq javob yozing. "
-            "Faqat umumiy gaplar bilan cheklanmang."
+            f"KONTEKST:\n{context}\n\n"
+            f"{prior_block}"
+            f"SAVOL: {question}\n\n"
+            "SAVOLGA bitta mazmunli paragraf yozing. Faqat KONTEKSTDA "
+            "bor faktlar. Sanalarni raqam bilan qoldiring. Yangi ma'no "
+            "qo'shmang. Ro'yxat yozmang."
         )
         max_tokens = int(LLM_MAX_NEW_TOKENS_CHAT)
+        temp = float(RAG_CHAT_TEMPERATURE)
+        target = url
         if _looks_ollama(cfg["endpoint"], model) or _looks_ollama(url, model):
             model = _ollama_pick_model(_origin(url), model)
             payload = {
@@ -719,7 +762,7 @@ class AIServiceClient:
                     {"role": "user", "content": user},
                 ],
                 "options": {
-                    "temperature": 0.35,
+                    "temperature": temp,
                     "num_predict": max_tokens,
                 },
             }
@@ -730,17 +773,33 @@ class AIServiceClient:
                     {"role": "system", "content": system},
                     {"role": "user", "content": user},
                 ],
-                "temperature": 0.35,
+                "temperature": temp,
                 "max_tokens": max_tokens,
             }
         else:
-            payload = {
-                "question": question,
-                "context": context,
-                "model": model,
-                "model_key": model,
-            }
-        data = _http_json(url, payload, api_key=cfg["api_key"], timeout=MODEL_RPC_TIMEOUT)
+            # Mahalliy Gemma /chat o'ziga yozilgan qisqa promptni ishlatadi.
+            # /complete so'rovdagi paragraf qoidasini oladi — modelni qayta yuklamasdan.
+            target = url
+            if url.rstrip("/").endswith("/chat"):
+                target = _join(_origin(url), "/complete")
+                payload = {
+                    "system": system,
+                    "user": user,
+                    "model": model,
+                    "model_key": model,
+                    "max_new_tokens": max_tokens,
+                }
+            else:
+                payload = {
+                    "question": question,
+                    "context": context,
+                    "model": model,
+                    "model_key": model,
+                }
+                if prior:
+                    payload["prior_question"] = prior
+                target = url
+        data = _http_json(target, payload, api_key=cfg["api_key"], timeout=MODEL_RPC_TIMEOUT)
         return _extract_text(data, ("reply", "text", "result", "content", "answer", "output"))
 
     def complete(self, system: str, user: str, country: str = "") -> str:

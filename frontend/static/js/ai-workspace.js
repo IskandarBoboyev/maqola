@@ -99,6 +99,33 @@
     }
   }
 
+  function setBusyDetail(busyId, text) {
+    const el = $(busyId);
+    if (!el) return;
+    const msg = (text || "").trim() || "Jarayon ketmoqda…";
+    el.innerHTML = `<span class="aws-spinner" aria-hidden="true"></span> ${escapeHtml(msg)}`;
+  }
+
+  function startJobProgressPoll(busyId, opts) {
+    const intervalMs = (opts && opts.intervalMs) || 700;
+    const apply = (opts && opts.apply) || null;
+    const tick = async () => {
+      try {
+        const res = await fetch("/api/studio/job-progress");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data || !data.busy) return;
+        const detail = data.detail || data.stage || "";
+        if (detail) setBusyDetail(busyId, detail);
+        if (apply) apply(data);
+      } catch (_) {
+        /* ignore */
+      }
+    };
+    tick();
+    return window.setInterval(tick, intervalMs);
+  }
+
   function markFileReady(zoneId, ready) {
     const zone = $(zoneId);
     if (zone) zone.classList.toggle("is-ready", !!ready);
@@ -942,10 +969,25 @@
 
   function scheduleDocqaPoll(id) {
     stopDocqaPoll();
+    let summaryTries = 0;
     const tick = async () => {
       if (state.docqa.id !== id) return;
       try {
         await loadDocqaDetail(id, { silent: true });
+        const extracting = state.docqa.status === "extracting";
+        const hasText = !!(state.docqa.text || "").trim();
+        // Faqat matn hali chiqmaganda GPU navbati xabarini ko‘rsatamiz.
+        // Aks holda boshqa fayl xulosasi «yuklanmayapti»dek ko‘rinardi.
+        if (extracting && !hasText) {
+          const pr = await fetch("/api/studio/job-progress");
+          if (pr.ok) {
+            const data = await pr.json();
+            if (data && data.busy && data.detail) {
+              const meta = $("aws-docqa-meta");
+              if (meta) meta.textContent = data.detail;
+            }
+          }
+        }
       } catch (_) {
         /* ignore */
       }
@@ -953,8 +995,14 @@
       const extracting = state.docqa.status === "extracting";
       const hasText = !!(state.docqa.text || "").trim();
       const hasSummary = !!(state.docqa.summary || "").trim();
-      if ((extracting && !hasText) || (hasText && !hasSummary && state.docqa.status !== "error")) {
-        state.docqa.poll = setTimeout(tick, extracting && !hasText ? 700 : 1800);
+      if (extracting && !hasText) {
+        state.docqa.poll = setTimeout(tick, 700);
+        return;
+      }
+      // Xulosa ixtiyoriy — suhbat matn bilan ochiladi; biroz kutib to‘xtaymiz.
+      if (hasText && !hasSummary && state.docqa.status !== "error" && summaryTries < 8) {
+        summaryTries += 1;
+        state.docqa.poll = setTimeout(tick, 2000);
       }
     };
     state.docqa.poll = setTimeout(tick, 700);
@@ -986,10 +1034,10 @@
     stopDocqaPoll();
     const hintBar = $("aws-docqa-progress");
     if (hintBar) hintBar.hidden = false;
-    const busy = $("aws-docqa-busy");
-    if (busy) busy.textContent = "Fayl bazaga yozilmoqda…";
+    setBusyDetail("aws-docqa-busy", "Fayl bazaga yozilmoqda…");
     const panel = $("aws-panel-docqa");
     if (panel) panel.classList.add("is-busy");
+    const poll = startJobProgressPoll("aws-docqa-busy");
     try {
       const fd = new FormData();
       fd.append("file", file, file.name || "file.bin");
@@ -1029,9 +1077,10 @@
     } catch (err) {
       alert(err.message || "Yuklanmadi");
     } finally {
+      if (poll) window.clearInterval(poll);
       if (panel) panel.classList.remove("is-busy");
       if (hintBar) hintBar.hidden = true;
-      if (busy) busy.innerHTML = '<span class="aws-spinner" aria-hidden="true"></span> Jarayon ketmoqda…';
+      setBusyDetail("aws-docqa-busy", "Jarayon ketmoqda…");
       syncDocqaUi();
     }
   }
@@ -1039,6 +1088,8 @@
   async function runDocqaSummarize() {
     if (!state.docqa.id) return;
     setBusy("aws-panel-docqa", "aws-docqa-progress", $("aws-docqa-summarize"), true);
+    setBusyDetail("aws-docqa-busy", "Xulosa modeli tayyorlanmoqda…");
+    const poll = startJobProgressPoll("aws-docqa-busy");
     try {
       const res = await fetch(`/api/studio/docs/${state.docqa.id}/summarize`, { method: "POST" });
       if (!res.ok) {
@@ -1056,7 +1107,9 @@
     } catch (err) {
       alert(err.message || "Mazmun yaratilmadi");
     } finally {
+      if (poll) window.clearInterval(poll);
       setBusy("aws-panel-docqa", "aws-docqa-progress", $("aws-docqa-summarize"), false);
+      setBusyDetail("aws-docqa-busy", "Jarayon ketmoqda…");
       syncDocqaUi();
     }
   }
@@ -1091,6 +1144,8 @@
       box.scrollTop = box.scrollHeight;
     }
     setBusy("aws-panel-docqa", "aws-docqa-progress", $("aws-docqa-ask"), true);
+    setBusyDetail("aws-docqa-busy", "Javob modeli tayyorlanmoqda…");
+    const poll = startJobProgressPoll("aws-docqa-busy");
     try {
       const res = await fetch(`/api/studio/docs/${state.docqa.id}/chat`, {
         method: "POST",
@@ -1122,7 +1177,9 @@
         );
       }
     } finally {
+      if (poll) window.clearInterval(poll);
       setBusy("aws-panel-docqa", "aws-docqa-progress", $("aws-docqa-ask"), false);
+      setBusyDetail("aws-docqa-busy", "Jarayon ketmoqda…");
       syncDocqaUi();
     }
   }
@@ -1187,6 +1244,13 @@
     state.live.busy = true;
     setBusy("aws-panel-live", "aws-live-progress", $("aws-live-mic"), true);
     if ($("aws-live-status")) $("aws-live-status").textContent = "Tilga tarjima qilinmoqda…";
+    const poll = startJobProgressPoll("aws-live-busy", {
+      apply: (data) => {
+        if ($("aws-live-status") && data.detail) {
+          $("aws-live-status").textContent = data.detail;
+        }
+      },
+    });
     try {
       const lang = ($("aws-live-lang") && $("aws-live-lang").value) || state.live.language || "auto";
       state.live.language = lang;
@@ -1222,6 +1286,7 @@
       if ($("aws-live-status")) $("aws-live-status").textContent = err.message || "Xato";
       alert(err.message || "Transkripsiya qilinmadi");
     } finally {
+      if (poll) window.clearInterval(poll);
       state.live.busy = false;
       setBusy("aws-panel-live", "aws-live-progress", $("aws-live-mic"), false);
       if ($("aws-live-mic")) $("aws-live-mic").disabled = false;
