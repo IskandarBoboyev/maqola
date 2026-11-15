@@ -41,12 +41,18 @@ def main() -> int:
         ASR_MODELS,
         DEEPFILTERNET_DIR,
         EMBED_DIR,
+        RESEMBLE_ENHANCE_DIR,
         SEAMLESS_DIR,
+        SILERO_VAD_DIR,
+        WHISPER_MODEL_DIR,
         deepfilternet_ready,
         find_asr_model_dir,
         find_translation_model_dir,
         list_available_llm_models,
+        resemble_enhance_ready,
+        silero_vad_ready,
         surya_models_ready,
+        whisper_model_ready,
         TRANSLATION_MODELS,
     )
 
@@ -72,13 +78,36 @@ def main() -> int:
         msg += f" (yuklanmoqda: {_fmt(_du(SEAMLESS_DIR))})"
     checks.append(("SeamlessM4T v2 (ASR)", seamless is not None, msg))
 
-    # DeepFilterNet3 (ixtiyoriy — audio shovqin tozalash)
+    # DeepFilterNet3 (ixtiyoriy — eski denoise zaxira)
     dfn_ok = deepfilternet_ready()
     checks.append(
         (
             "DeepFilterNet3 (ixtiyoriy)",
             True,
             f"{DEEPFILTERNET_DIR} ({'bor' if dfn_ok else 'yo‘q — ASR shovqinsiz ishlaydi'})",
+        )
+    )
+
+    # VAD + Resemble + Faster-Whisper (ixtiyoriy pipeline)
+    checks.append(
+        (
+            "Silero VAD (ixtiyoriy)",
+            True,
+            f"{SILERO_VAD_DIR} ({'bor' if silero_vad_ready() else 'yo‘q'})",
+        )
+    )
+    checks.append(
+        (
+            "Resemble-Enhance (ixtiyoriy)",
+            True,
+            f"{RESEMBLE_ENHANCE_DIR} ({'bor' if resemble_enhance_ready() else 'yo‘q'})",
+        )
+    )
+    checks.append(
+        (
+            "Faster-Whisper (ixtiyoriy)",
+            True,
+            f"{WHISPER_MODEL_DIR} ({'bor' if whisper_model_ready() else 'yo‘q'})",
         )
     )
 
@@ -114,7 +143,13 @@ def main() -> int:
     print("=== Offline tayyorlik ===\n")
     failed = 0
     required_fail = 0
-    optional_labels = {"TranslateGemma (ixtiyoriy)", "DeepFilterNet3 (ixtiyoriy)"}
+    optional_labels = {
+        "TranslateGemma (ixtiyoriy)",
+        "DeepFilterNet3 (ixtiyoriy)",
+        "Silero VAD (ixtiyoriy)",
+        "Resemble-Enhance (ixtiyoriy)",
+        "Faster-Whisper (ixtiyoriy)",
+    }
     for label, ok, detail in checks:
         mark = "OK" if ok else "YO‘Q"
         print(f"  [{mark:3}] {label}")

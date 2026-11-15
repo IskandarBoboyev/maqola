@@ -545,6 +545,22 @@
   gap: 14px;
 }
 
+.aws-ab-grid-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.aws-wave-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.aws-wave-actions a.btn[hidden] {
+  display: none !important;
+}
+
 .aws-wave-block {
   padding: 12px;
   border-radius: var(--radius-sm);
@@ -1276,7 +1292,8 @@
   .aws-asr-layout,
   .aws-ocr-split,
   .aws-nllb-split,
-  .aws-ab-grid {
+  .aws-ab-grid,
+  .aws-ab-grid-3 {
     grid-template-columns: 1fr;
   }
 

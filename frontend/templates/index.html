@@ -526,31 +526,49 @@
               <span class="aws-progress" id="aws-denoise-progress" hidden><span class="aws-spinner" aria-hidden="true"></span> Jarayon ketmoqda…</span>
             </div>
             <div class="aws-ab" id="aws-ab" hidden>
-              <div class="aws-ab-grid">
+              <div class="aws-ab-grid aws-ab-grid-3">
                 <div class="aws-wave-block" id="aws-block-orig" data-ab="orig">
                   <div class="aws-wave-head">
-                    <div class="aws-wave-label">Asl audio (shovqinli)</div>
-                    <button type="button" class="btn btn-tiny" id="aws-play-orig">Eshitish</button>
+                    <div class="aws-wave-label">1. Asl audio</div>
+                    <div class="aws-wave-actions">
+                      <button type="button" class="btn btn-tiny" id="aws-play-orig">Eshitish</button>
+                      <a class="btn btn-tiny" id="aws-dl-orig" download="01_original.wav" hidden>Yuklash</a>
+                    </div>
                   </div>
                   <canvas class="aws-wave" id="aws-wave-orig" width="600" height="72"></canvas>
                   <audio id="aws-audio-orig" controls preload="metadata"></audio>
                 </div>
                 <div class="aws-wave-block is-empty" id="aws-block-clean" data-ab="clean">
                   <div class="aws-wave-head">
-                    <div class="aws-wave-label">Tozalangan audio</div>
-                    <button type="button" class="btn btn-tiny" id="aws-play-clean" disabled>Eshitish</button>
+                    <div class="aws-wave-label">2. Shovqinsiz</div>
+                    <div class="aws-wave-actions">
+                      <button type="button" class="btn btn-tiny" id="aws-play-clean" disabled>Eshitish</button>
+                      <a class="btn btn-tiny" id="aws-dl-clean" download="02_denoised.wav" hidden>Yuklash</a>
+                    </div>
                   </div>
                   <canvas class="aws-wave" id="aws-wave-clean" width="600" height="72"></canvas>
                   <audio id="aws-audio-clean" controls preload="metadata"></audio>
-                  <p class="aws-hint aws-clean-hint" id="aws-clean-hint">Hali tozalanmagan — «Tozalashni boshlash» ni bosing.</p>
+                  <p class="aws-hint aws-clean-hint" id="aws-clean-hint">Hali tozalanmagan.</p>
+                </div>
+                <div class="aws-wave-block is-empty" id="aws-block-vad" data-ab="vad">
+                  <div class="aws-wave-head">
+                    <div class="aws-wave-label">3. VAD (sukutsiz)</div>
+                    <div class="aws-wave-actions">
+                      <button type="button" class="btn btn-tiny" id="aws-play-vad" disabled>Eshitish</button>
+                      <a class="btn btn-tiny" id="aws-dl-vad" download="03_vad.wav" hidden>Yuklash</a>
+                    </div>
+                  </div>
+                  <canvas class="aws-wave" id="aws-wave-vad" width="600" height="72"></canvas>
+                  <audio id="aws-audio-vad" controls preload="metadata"></audio>
+                  <p class="aws-hint aws-clean-hint" id="aws-vad-hint">Sukut/bo‘sh bo‘laklar shu bosqichda kesiladi.</p>
                 </div>
               </div>
               <div class="aws-transport">
-                <button type="button" class="btn" id="aws-send-transcribe">Transkripsiyaga →</button>
-                <span class="aws-hint" id="aws-ab-hint" style="margin:0">Har birini alohida eshiting — farqni solishtirish uchun.</span>
+                <button type="button" class="btn" id="aws-send-transcribe">VAD → Transkripsiya</button>
+                <span class="aws-hint" id="aws-ab-hint" style="margin:0">Har bosqichni eshitib, WAV yuklab olishingiz mumkin.</span>
               </div>
             </div>
-            <p class="aws-hint" id="aws-denoise-hint">Fayl yuklang, keyin «Tozalashni boshlash» ni bosing.</p>
+            <p class="aws-hint" id="aws-denoise-hint">Fayl yuklang, keyin «Tozalashni boshlash» — denoise + VAD.</p>
           </div>
 
           <div class="aws-panel" data-aws-panel="transcribe" id="aws-panel-transcribe" hidden>
@@ -584,8 +602,28 @@
                   <span id="aws-asr-lang-label">Til · Avto</span>
                   <span class="aws-asr-lang-caret" aria-hidden="true">▾</span>
                 </button>
-                <ul class="aws-asr-lang-menu" id="aws-asr-lang-menu" role="listbox" hidden></ul>
+                <ul class="aws-asr-lang-menu" id="aws-asr-lang-menu" role="listbox" hidden>
+                  <li role="option" aria-selected="true"><button type="button" class="aws-asr-lang-opt is-active" data-lang="auto">Avto (Auto-detect)</button></li>
+                  <li role="option" aria-selected="false"><button type="button" class="aws-asr-lang-opt" data-lang="tg">Tojik tili</button></li>
+                  <li role="option" aria-selected="false"><button type="button" class="aws-asr-lang-opt" data-lang="kk">Qozoq tili</button></li>
+                  <li role="option" aria-selected="false"><button type="button" class="aws-asr-lang-opt" data-lang="ky">Qirg'iz tili</button></li>
+                  <li role="option" aria-selected="false"><button type="button" class="aws-asr-lang-opt" data-lang="tk">Turkman tili</button></li>
+                  <li role="option" aria-selected="false"><button type="button" class="aws-asr-lang-opt" data-lang="uz">O'zbek tili</button></li>
+                  <li role="option" aria-selected="false"><button type="button" class="aws-asr-lang-opt" data-lang="ru">Rus tili</button></li>
+                  <li role="option" aria-selected="false"><button type="button" class="aws-asr-lang-opt" data-lang="en">Ingliz tili</button></li>
+                </ul>
               </div>
+              <!-- Fallback select (screen readers / no-JS) -->
+              <select id="aws-asr-lang-select" class="aws-asr-lang-select" aria-label="ASR tili" hidden>
+                <option value="auto" selected>Avto</option>
+                <option value="tg">Tojik</option>
+                <option value="kk">Qozoq</option>
+                <option value="ky">Qirg'iz</option>
+                <option value="tk">Turkman</option>
+                <option value="uz">O'zbek</option>
+                <option value="ru">Rus</option>
+                <option value="en">Ingliz</option>
+              </select>
               <span class="aws-asr-file-hint" id="aws-asr-file-hint">Audio yuklang · WAV MP3 MP4</span>
               <span class="aws-progress" id="aws-asr-progress" hidden>
                 <span class="aws-spinner" aria-hidden="true"></span>
@@ -615,19 +653,14 @@
                 <label class="aws-live-lang">
                   <span>Tarjima tili</span>
                   <select id="aws-live-lang" aria-label="Tarjima tili">
-                    <option value="auto">Avto (eshitilgan til)</option>
-                    <option value="uz">O‘zbekcha</option>
-                    <option value="ru">Ruscha</option>
-                    <option value="en">Inglizcha</option>
-                    <option value="kk">Qozoqcha</option>
-                    <option value="ky">Qirg‘izcha</option>
-                    <option value="tg">Tojikcha</option>
-                    <option value="tr">Turkcha</option>
-                    <option value="ar">Arabcha</option>
-                    <option value="zh">Xitoycha</option>
-                    <option value="de">Nemischa</option>
-                    <option value="fr">Fransuzcha</option>
-                    <option value="es">Ispancha</option>
+                    <option value="auto">Avto (Auto-detect)</option>
+                    <option value="tg">Tojik tili</option>
+                    <option value="kk">Qozoq tili</option>
+                    <option value="ky">Qirg'iz tili</option>
+                    <option value="tk">Turkman tili</option>
+                    <option value="uz">O'zbek tili</option>
+                    <option value="ru">Rus tili</option>
+                    <option value="en">Ingliz tili</option>
                   </select>
                 </label>
                 <button type="button" class="btn" id="aws-live-copy" disabled>Nusxa</button>
@@ -921,6 +954,6 @@
     multiple
   />
   <script src="/static/js/app.js?v=20260928c"></script>
-  <script src="/static/js/ai-workspace.js?v=20260917c"></script>
+  <script src="/static/js/ai-workspace.js?v=2.4"></script>
 </body>
 </html>

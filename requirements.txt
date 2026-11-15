@@ -62,3 +62,9 @@ tiktoken>=0.7.0
 
 # Ixtiyoriy (GigaAM rasmiy paket):
 # gigaam
+
+# VAD + Resemble-Enhance + Faster-Whisper (air-gapped Ubuntu, dual GPU):
+# silero-vad
+# resemble-enhance
+# faster-whisper
+# (modellar: /mnt/models/silero_vad, /mnt/models/resemble_enhance, /mnt/models/faster-whisper)

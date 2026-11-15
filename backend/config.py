@@ -294,10 +294,125 @@ LLM_MODELS: dict[str, ModelSpec] = {
 # ASR: ai-sage/GigaAM-Multilingual — models/ASR modellar/
 GIGAAM_DIR: Path = ASR_MODELS_DIR / "GigaAM-Multilingual"
 SEAMLESS_DIR: Path = ASR_MODELS_DIR / "SeamlessM4T-v2"
-# Audio shovqin tozalash (ASR oldidan) — DeepFilterNet3
+# Audio shovqin tozalash (ASR oldidan) — DeepFilterNet3 (eski / zaxira)
 DEEPFILTERNET_DIR: Path = Path(
     os.environ.get("DOC_DEEPFILTERNET_DIR") or (ASR_MODELS_DIR / "DeepFilterNet3")
 )
+# Generativ nutq tiklash — Resemble-Enhance (DeepFilterNet o‘rniga)
+# Air-gapped Ubuntu: /mnt/models/resemble_enhance (DOC_RESEMBLE_ENHANCE_DIR)
+RESEMBLE_ENHANCE_DIR: Path = Path(
+    os.environ.get("DOC_RESEMBLE_ENHANCE_DIR")
+    or (
+        Path("/mnt/models/resemble_enhance")
+        if Path("/mnt/models/resemble_enhance").is_dir()
+        else (ASR_MODELS_DIR / "resemble_enhance")
+    )
+)
+# Silero VAD (offline) — sukut/dropout kesish
+SILERO_VAD_DIR: Path = Path(
+    os.environ.get("DOC_SILERO_VAD_DIR")
+    or (
+        Path("/mnt/models/silero_vad")
+        if Path("/mnt/models/silero_vad").is_dir()
+        else (ASR_MODELS_DIR / "silero_vad")
+    )
+)
+# Faster-Whisper — prefer large-v3 / Tajik CT2 over medium
+_WHISPER_ENV = (os.environ.get("DOC_WHISPER_MODEL_DIR") or "").strip()
+WHISPER_TAJIK_MODEL_DIR: Path = Path(
+    os.environ.get("DOC_WHISPER_TAJIK_MODEL_DIR")
+    or (
+        Path("/mnt/models/whisper-tg-ct2")
+        if Path("/mnt/models/whisper-tg-ct2").is_dir()
+        else (ASR_MODELS_DIR / "whisper-tg-ct2")
+    )
+)
+WHISPER_LARGE_V3_DIR: Path = Path(
+    os.environ.get("DOC_WHISPER_LARGE_V3_DIR")
+    or (
+        Path("/mnt/models/faster-whisper-large-v3")
+        if Path("/mnt/models/faster-whisper-large-v3").is_dir()
+        else (ASR_MODELS_DIR / "faster-whisper-large-v3")
+    )
+)
+_WHISPER_FALLBACK = (
+    Path("/mnt/models/faster-whisper")
+    if Path("/mnt/models/faster-whisper").is_dir()
+    else (ASR_MODELS_DIR / "faster-whisper")
+)
+WHISPER_MODEL_DIR: Path = Path(_WHISPER_ENV) if _WHISPER_ENV else _WHISPER_FALLBACK
+
+# MMS-1b-all (CTC, non-hallucinating) + optional fine-tuned Tajik Wav2Vec2
+MMS_1B_ALL_DIR: Path = Path(
+    os.environ.get("DOC_MMS_1B_ALL_DIR")
+    or (
+        Path("/mnt/models/mms-1b-all")
+        if Path("/mnt/models/mms-1b-all").is_dir()
+        else (ASR_MODELS_DIR / "mms-1b-all")
+    )
+)
+ASR_TG_DIR: Path = Path(
+    os.environ.get("DOC_ASR_TG_DIR")
+    or (
+        Path("/mnt/models/asr-tg")
+        if Path("/mnt/models/asr-tg").is_dir()
+        else (ASR_MODELS_DIR / "asr-tg")
+    )
+)
+# Dual-GPU pin (RTX A5000 ×2): enhance=cuda:0, whisper=cuda:1
+RESEMBLE_DEVICE: str = os.environ.get("DOC_RESEMBLE_DEVICE", "cuda:0").strip() or "cuda:0"
+WHISPER_DEVICE: str = os.environ.get("DOC_WHISPER_DEVICE", "cuda:1").strip() or "cuda:1"
+WHISPER_COMPUTE_TYPE: str = os.environ.get("DOC_WHISPER_COMPUTE_TYPE", "float16").strip() or "float16"
+# Studio STT ensemble: CTC fallback + Gemma phonetic auditor (tg radio)
+_STUDIO_CTC = (os.environ.get("DOC_STUDIO_CTC_FALLBACK") or "1").strip().lower()
+STUDIO_CTC_FALLBACK: bool = _STUDIO_CTC in {"1", "true", "yes", "on"}
+_STUDIO_GEMMA = (os.environ.get("DOC_STUDIO_GEMMA_AUDITOR") or "1").strip().lower()
+STUDIO_GEMMA_AUDITOR: bool = _STUDIO_GEMMA in {"1", "true", "yes", "on"}
+# SSB bandwidth extension — FAQAT playback uchun; ASR inputga default OFF
+# (3.4–7.6 kHz sun'iy harmonic Whisper da soxta sibilant yaratadi)
+_SSB_EXT = (os.environ.get("DOC_SSB_BANDWIDTH_EXTEND") or "0").strip().lower()
+SSB_BANDWIDTH_EXTEND: bool = _SSB_EXT in {"1", "true", "yes", "on"}
+# Resemble rejimi (tojik HF radio — fonetikani saqlash):
+#   denoise — sof denoise() (default; generative hallucinatsiya yo‘q)
+#   light   — ixtiyoriy yengil enhance() (faqat USE_LIGHT_ENHANCER=1)
+#   enhance — og‘ir generative (tavsiya etilMAYDI — ingliz fonemalari)
+RESEMBLE_MODE: str = (os.environ.get("DOC_RESEMBLE_MODE") or "denoise").strip().lower() or "denoise"
+# Og‘ir enhance() o‘rniga sof denoise; True bo‘lsa lambd=0.15 / tau=0.5 / nfe=32
+_RESEMBLE_LIGHT_RAW = (os.environ.get("DOC_RESEMBLE_USE_LIGHT_ENHANCER") or "0").strip().lower()
+RESEMBLE_USE_LIGHT_ENHANCER: bool = _RESEMBLE_LIGHT_RAW in {"1", "true", "yes", "on"}
+try:
+    RESEMBLE_NFE: int = int(os.environ.get("DOC_RESEMBLE_NFE", "32") or "32")
+except ValueError:
+    RESEMBLE_NFE = 32
+RESEMBLE_SOLVER: str = (os.environ.get("DOC_RESEMBLE_SOLVER") or "rk4").strip() or "rk4"
+try:
+    # Light enhancer uchun past lambd — formantlar ~85% saqlanadi
+    RESEMBLE_LAMBD: float = float(os.environ.get("DOC_RESEMBLE_LAMBD", "0.15") or "0.15")
+except ValueError:
+    RESEMBLE_LAMBD = 0.15
+try:
+    RESEMBLE_TAU: float = float(os.environ.get("DOC_RESEMBLE_TAU", "0.5") or "0.5")
+except ValueError:
+    RESEMBLE_TAU = 0.5
+try:
+    RESEMBLE_WET: float = float(os.environ.get("DOC_RESEMBLE_WET", "0.15") or "0.15")
+except ValueError:
+    RESEMBLE_WET = 0.15
+# VAD: shu qiymatdan uzun sukutlar kesiladi (ms)
+VAD_MIN_SILENCE_MS: int = int(os.environ.get("DOC_VAD_MIN_SILENCE_MS", "300") or "300")
+# Segment atrofidagi pad (ms) — undoshlar kesilmasin
+VAD_SPEECH_PAD_MS: int = int(os.environ.get("DOC_VAD_SPEECH_PAD_MS", "100") or "100")
+# Har bo‘lakka fade-in/out (ms) — click/pop yo‘q
+VAD_FADE_MS: int = int(os.environ.get("DOC_VAD_FADE_MS", "20") or "20")
+# Bo‘laklar orasiga sof sukut (ms) — Whisper so‘z birlashmasin
+VAD_GAP_MS: int = int(os.environ.get("DOC_VAD_GAP_MS", "200") or "200")
+# HF radio bandpass (Hz) — tojik frikativlar ("sh","ch","s","z") + fundamental
+RADIO_BANDPASS_LOW_HZ: float = float(os.environ.get("DOC_RADIO_BANDPASS_LOW_HZ", "120") or "120")
+RADIO_BANDPASS_HIGH_HZ: float = float(os.environ.get("DOC_RADIO_BANDPASS_HIGH_HZ", "3800") or "3800")
+RADIO_BANDPASS_ORDER: int = int(os.environ.get("DOC_RADIO_BANDPASS_ORDER", "2") or "2")
+# Yakuniy normalizatsiya (02_denoised + 03_vad / Whisper oldidan)
+TARGET_LUFS: float = float(os.environ.get("DOC_TARGET_LUFS", "-16.0") or "-16.0")
+TARGET_PEAK_DBFS: float = float(os.environ.get("DOC_TARGET_PEAK_DBFS", "-1.0") or "-1.0")
 # TTS ham shu checkpointdan foydalanadi (t2u + vocoder qismlari).
 # Alohida mashinada boshqa papkaga qo'yilsa — DOC_TTS_MODEL_DIR.
 TTS_DIR: Path = Path(os.environ.get("DOC_TTS_MODEL_DIR") or SEAMLESS_DIR)
@@ -317,8 +432,7 @@ class AsrSpec:
     min_weight: int = 0
 
 
-# GigaAM loyihadan chiqarildi — u faqat tashqi Transkripsiya API orqali ishlatiladi.
-# Shu kompyuterda ishlaydigan yagona ASR modeli — Seamless.
+# Lokal ASR: Seamless (default) yoki Faster-Whisper + VAD/Resemble pipeline.
 ASR_MODELS: dict[str, AsrSpec] = {
     "seamless-m4t-v2": AsrSpec(
         key="seamless-m4t-v2",
@@ -327,6 +441,22 @@ ASR_MODELS: dict[str, AsrSpec] = {
         hub_glob="models--facebook--seamless-m4t-v2-large/snapshots/*/config.json",
         backend="seq2seq",
         min_weight=4_000_000_000,
+    ),
+    "faster-whisper": AsrSpec(
+        key="faster-whisper",
+        label="Faster-Whisper large-v3 / Tajik CT2",
+        search_dirs=[WHISPER_TAJIK_MODEL_DIR, WHISPER_LARGE_V3_DIR, WHISPER_MODEL_DIR],
+        hub_glob="",
+        backend="whisper",
+        min_weight=50_000_000,
+    ),
+    "mms-1b-all": AsrSpec(
+        key="mms-1b-all",
+        label="MMS-1B-all CTC (tgk)",
+        search_dirs=[MMS_1B_ALL_DIR, ASR_TG_DIR],
+        hub_glob="",
+        backend="ctc",
+        min_weight=50_000_000,
     ),
 }
 
@@ -384,21 +514,16 @@ COUNTRIES: list[dict[str, str]] = [
 ]
 COUNTRY_KEYS: set[str] = {c["key"] for c in COUNTRIES}
 
-# ASR tillari (ISO 639-1). SeamlessM4T v2 qo'llab-quvvatlaydigan asosiy tillar.
+# Studio / Faster-Whisper tillari (ISO 639-1). Auto → ALLOWED_LANGS ichida detect.
 ASR_LANGUAGES: dict[str, str] = {
-    "auto": "Avtomatik (eshitilgan tilda)",
-    "uz": "O'zbekcha",
-    "ru": "Ruscha",
-    "en": "Inglizcha",
-    "kk": "Qozoqcha",
-    "ky": "Qirg'izcha",
-    "tg": "Tojikcha",
-    "tr": "Turkcha",
-    "ar": "Arabcha",
-    "zh": "Xitoycha",
-    "de": "Nemischa",
-    "fr": "Fransuzcha",
-    "es": "Ispancha",
+    "auto": "Avto (Auto-detect)",
+    "tg": "Tojik tili",
+    "kk": "Qozoq tili",
+    "ky": "Qirg'iz tili",
+    "tk": "Turkman tili",
+    "uz": "O'zbek tili",
+    "ru": "Rus tili",
+    "en": "Ingliz tili",
 }
 
 # SeamlessM4T tgt_lang (ISO 639-3). auto + davlat: mintaqaviy til.
@@ -409,6 +534,7 @@ SEAMLESS_LANG: dict[str, str] = {
     "kk": "kaz",
     "ky": "kir",
     "tg": "tgk",
+    "tk": "tur",  # Seamless turkman bilmaydi — tur yaqin proxy
     "tr": "tur",
     "ar": "arb",
     "zh": "cmn",
@@ -430,18 +556,23 @@ SEAMLESS_COUNTRY_LANG: dict[str, str] = {
 def resolve_seamless_tgt_lang(language: str = "auto", country: str = "") -> str:
     """ASR tili yoki davlatdan Seamless tgt_lang.
 
-    Sukut: o‘zbekcha (uzn) — loyiha asosan o‘zbek matn uchun.
+    Explicit `tg` → `tgk` (tojik kirill). Auto default: country yoki tgk
+    (uzn emas — radio tojikni o‘zbek deb yozmaslik).
     """
     lang = (language or "auto").strip().lower()
     if lang and lang not in {"auto", ""}:
         if lang in SEAMLESS_LANG:
             return SEAMLESS_LANG[lang]
+        # ISO-639-3 already (tgk/uzn/…)
         if len(lang) == 3:
             return lang
+        # Common aliases
+        if lang in {"tj", "tajik", "tojik"}:
+            return "tgk"
     ctry = (country or "").strip().lower()
     if ctry in SEAMLESS_COUNTRY_LANG:
         return SEAMLESS_COUNTRY_LANG[ctry]
-    return "uzn"
+    return "tgk"
 
 
 # Seamless vocoderi gapira oladigan 36 til. Matn tillari ro'yxati kengroq
@@ -854,6 +985,109 @@ def deepfilternet_ready() -> bool:
     return any(p.is_file() and p.stat().st_size > 1_000_000 for p in ckpt.iterdir())
 
 
+def resemble_enhance_ready() -> bool:
+    """Resemble-Enhance lokal og'irliklari bor-yo'qligi."""
+    root = RESEMBLE_ENHANCE_DIR
+    if not root.is_dir():
+        return False
+    # Tipik joylashuv: run_dir/ds/G/default/mp_rank_00_model_states.pt
+    candidates = [
+        root / "ds" / "G" / "default" / "mp_rank_00_model_states.pt",
+        root / "enhancer_stage2" / "ds" / "G" / "default" / "mp_rank_00_model_states.pt",
+    ]
+    if any(p.is_file() and p.stat().st_size > 1_000_000 for p in candidates):
+        return True
+    return any(
+        p.is_file() and p.stat().st_size > 1_000_000
+        for p in root.rglob("mp_rank_00_model_states.pt")
+    )
+
+
+def silero_vad_ready() -> bool:
+    """Silero VAD JIT/ONNX yoki lokal hub papkasi."""
+    root = SILERO_VAD_DIR
+    if not root.is_dir():
+        return False
+    names = (
+        "silero_vad.jit",
+        "silero_vad.onnx",
+        "snakers4_silero-vad",
+        "hubconf.py",
+    )
+    if any((root / n).exists() for n in names):
+        return True
+    return any(root.rglob("silero_vad.jit")) or any(root.rglob("hubconf.py"))
+
+
+def _ct2_whisper_ready(root: Path) -> bool:
+    if not root.is_dir():
+        return False
+    return any(root.rglob("model.bin")) or any(root.glob("*.bin"))
+
+
+def resolve_whisper_model_dir() -> Path:
+    """
+    Prefer fine-tuned Tajik CT2 → large-v3 → DOC_WHISPER_MODEL_DIR / medium.
+
+    Explicit DOC_WHISPER_MODEL_DIR wins only when that tree has model.bin;
+    otherwise fall through to large-v3 / tajik so medium is never sticky.
+    """
+    env = (os.environ.get("DOC_WHISPER_MODEL_DIR") or "").strip()
+    if env:
+        env_path = Path(env)
+        if _ct2_whisper_ready(env_path):
+            # Prefer large/tg if env still points at medium and better weights exist
+            name = env_path.name.lower()
+            if "medium" in name or name == "faster-whisper":
+                for preferred in (WHISPER_TAJIK_MODEL_DIR, WHISPER_LARGE_V3_DIR):
+                    if _ct2_whisper_ready(preferred):
+                        return preferred
+            return env_path
+    for preferred in (WHISPER_TAJIK_MODEL_DIR, WHISPER_LARGE_V3_DIR, WHISPER_MODEL_DIR):
+        if _ct2_whisper_ready(preferred):
+            return preferred
+    return WHISPER_MODEL_DIR
+
+
+def whisper_model_ready() -> bool:
+    """Faster-Whisper CTranslate2 og‘irliklari (large-v3 / tg / medium)."""
+    return _ct2_whisper_ready(resolve_whisper_model_dir())
+
+
+def mms_model_ready() -> bool:
+    """MMS-1b-all yoki fine-tuned asr-tg (Wav2Vec2/CTC)."""
+    for root in (ASR_TG_DIR, MMS_1B_ALL_DIR):
+        if not root.is_dir():
+            continue
+        if (root / "config.json").is_file():
+            return True
+        if any(root.rglob("config.json")):
+            return True
+    return False
+
+
+def resolve_whisper_compute_type(
+    device: str,
+    requested: str | None = None,
+) -> str:
+    """
+    GPU/MPS da hech qachon sof int8 ishlatilmasin (SSB formantlar eziladi).
+    cuda → float16; mps → float16; cpu → int8_float16 (large), int8 faqat majburiy.
+    """
+    req = (requested or WHISPER_COMPUTE_TYPE or "float16").strip().lower()
+    dev = (device or "cpu").strip().lower()
+    if dev.startswith("cuda") or dev == "mps":
+        if req in {"int8", "int8_float16", "int8_bfloat16"}:
+            return "float16"
+        return req if req else "float16"
+    # CPU: prefer mixed precision over pure int8 for large-v3 acoustics
+    if req in {"float16", "float32", "bfloat16"}:
+        return "int8_float16"
+    if req == "int8":
+        return "int8_float16"
+    return req or "int8_float16"
+
+
 MODEL_RPC_TIMEOUT: float = float(os.environ.get("DOC_MODEL_RPC_TIMEOUT", "900"))
 
 # Standart sozlamalar
@@ -876,6 +1110,13 @@ def ensure_runtime_dirs() -> None:
         GIGAAM_DIR,
         SEAMLESS_DIR,
         DEEPFILTERNET_DIR,
+        RESEMBLE_ENHANCE_DIR,
+        SILERO_VAD_DIR,
+        WHISPER_MODEL_DIR,
+        WHISPER_LARGE_V3_DIR,
+        WHISPER_TAJIK_MODEL_DIR,
+        MMS_1B_ALL_DIR,
+        ASR_TG_DIR,
         NLLB_DIR,
         TRANSLATEGEMMA_DIR,
         WATCHED_DIR,

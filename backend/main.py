@@ -1342,6 +1342,11 @@ _STUDIO_LANG_ALIAS = {
     "uz": "uzn_Latn",
     "en": "eng_Latn",
     "ru": "rus_Cyrl",
+    "tg": "tgk_Cyrl",
+    "tj": "tgk_Cyrl",
+    "kk": "kaz_Cyrl",
+    "ky": "kir_Cyrl",
+    "tk": "tuk_Latn",
 }
 
 
@@ -1357,23 +1362,51 @@ def _studio_lang(code: str) -> str:
 
 @app.get("/api/studio/languages")
 async def api_studio_languages() -> dict:
-    """NLLB qo‘llab-quvvatlaydigan tillar (UI ro‘yxati)."""
+    """ASR (ISO) + NLLB (FLORES) tillar ro‘yxati."""
     from backend.services.nllb_service import list_nllb_ui_languages
+    from backend.services.studio_languages import ui_language_list
 
-    return {"languages": list_nllb_ui_languages()}
+    return {
+        "asr": ui_language_list(),
+        "languages": list_nllb_ui_languages(),
+    }
 
 
 @app.get("/api/studio/denoise/status")
 async def api_studio_denoise_status() -> dict:
-    from backend.services.deepfilter_service import deepfilter_service
+    from backend.config import RESEMBLE_ENHANCE_DIR, resemble_enhance_ready
+    from backend.services.resemble_enhance_service import resemble_enhancer
 
-    return deepfilter_service.status()
+    use_resemble = resemble_enhance_ready()
+    return {
+        "ready": use_resemble,
+        "backend": "resemble-enhance" if use_resemble else "none",
+        "model_dir": str(RESEMBLE_ENHANCE_DIR),
+        "resemble": resemble_enhancer.status(),
+        # DeepFilterNet olib tashlangan (pulsatsiya / undosh bostirish)
+        "deepfilter": {"ready": False, "disabled": True, "reason": "legacy_spectral_removed"},
+    }
+
+
+@app.get("/api/studio/asr-pipeline/status")
+async def api_studio_asr_pipeline_status() -> dict:
+    from backend.services.audio_asr_pipeline import audio_asr_pipeline
+
+    return audio_asr_pipeline.status()
 
 
 @app.post("/api/studio/denoise")
-async def api_studio_denoise(file: UploadFile = File(...)) -> FileResponse:
-    """DeepFilterNet3 bilan audio shovqinini tozalaydi — WAV qaytaradi."""
-    from backend.services.deepfilter_service import deepfilter_service, guess_audio_suffix
+async def api_studio_denoise(
+    file: UploadFile = File(...),
+    mode: str = "denoise",
+) -> dict:
+    """
+    Shovqin tozalash → VAD (sukut/bo‘sh kesish).
+
+    JSON: har bosqich (original / denoised / vad) + download URL.
+    """
+    from backend.services.deepfilter_service import guess_audio_suffix
+    from backend.services.studio_audio_pipeline import process_studio_audio
 
     raw = await file.read()
     if not raw:
@@ -1403,52 +1436,83 @@ async def api_studio_denoise(file: UploadFile = File(...)) -> FileResponse:
     src.write_bytes(raw)
 
     def _run() -> dict:
-        return deepfilter_service.enhance_file(src)
+        return process_studio_audio(src, mode=(mode or "denoise").strip().lower())
 
     try:
         meta = await asyncio.to_thread(_run)
     except FileNotFoundError as exc:
         raise HTTPException(503, str(exc)) from exc
     except Exception as exc:
-        logger.exception("Denoise xato")
+        logger.exception("Denoise+VAD xato")
         raise HTTPException(500, str(exc)[:400]) from exc
     finally:
         try:
             src.unlink(missing_ok=True)
         except OSError:
             pass
-    out = Path(meta["path"])
-    headers = {
-        "X-DFN-Sample-Rate": str(meta.get("sample_rate") or 48000),
-        "X-DFN-SNR-Delta": str(meta.get("snr_delta_db") or ""),
-        "X-DFN-Elapsed": str(meta.get("elapsed") or ""),
-        "X-DFN-Latency-Ms": str(meta.get("latency_ms") or 15),
+    return meta
+
+
+@app.get("/api/studio/denoise/file/{job_id}/{filename}")
+async def api_studio_denoise_file(job_id: str, filename: str) -> FileResponse:
+    """Bosqich WAV yuklab olish (01_original / 02_denoised / 03_vad)."""
+    safe_job = "".join(ch for ch in job_id if ch.isalnum() or ch in "-_")[:32]
+    allowed = {
+        "01_original.wav",
+        "02_denoised.wav",
+        "03_vad.wav",
+        "original.wav",
+        "denoised.wav",
+        "vad.wav",
     }
+    name = Path(filename).name
+    if name not in allowed:
+        raise HTTPException(404, "Fayl topilmadi")
+    path = DATA_DIR / "studio_denoise" / safe_job / name
+    if not path.is_file():
+        raise HTTPException(404, f"Bosqich fayli yo‘q: {name}")
     return FileResponse(
-        out,
+        path,
         media_type="audio/wav",
-        filename="tozalangan.wav",
-        headers=headers,
+        filename=name,
+        headers={"Cache-Control": "no-store"},
     )
 
 
 @app.post("/api/studio/translate")
 async def api_studio_translate(body: StudioTranslateIn) -> dict:
-    """Studio: manba → maqsad til (faqat tarjima, qo‘shimchasiz)."""
-    src = _studio_lang(body.source or "auto")
-    tgt = _studio_lang(body.target or "uzn_Latn")
-    if tgt == "auto":
+    """Studio: manba → maqsad til (NLLB FLORES src_lang aniq beriladi)."""
+    from backend.services.studio_languages import nllb_code
+
+    src_raw = (body.source or "auto").strip()
+    # ISO (tg) yoki FLORES (tgk_Cyrl)
+    src = nllb_code(src_raw) or _studio_lang(src_raw)
+    tgt = nllb_code(body.target or "uz") or _studio_lang(body.target or "uzn_Latn")
+    if tgt in {"auto", None, ""}:
         tgt = "uzn_Latn"
     try:
-        text = await asyncio.to_thread(
-            lambda: nllb_rpc.translate(
-                body.text,
-                src,
-                tgt,
-                body.country or "",
-                literal=True,
+        # Segmentlar bo‘yicha (qatorlar) — radio ASR → NLLB
+        lines = [ln.strip() for ln in (body.text or "").splitlines() if ln.strip()]
+        if len(lines) > 1 and src and src != "auto":
+            from backend.services.nllb_service import nllb_service
+
+            def _seg() -> str:
+                parts = nllb_service.translate_segments(
+                    lines, src_lang=src, tgt_lang=tgt, literal=True
+                )
+                return "\n\n".join(p for p in parts if p)
+
+            text = await asyncio.to_thread(_seg)
+        else:
+            text = await asyncio.to_thread(
+                lambda: nllb_rpc.translate(
+                    body.text,
+                    src if src != "auto" else "auto",
+                    tgt,
+                    body.country or "",
+                    literal=True,
+                )
             )
-        )
     except Exception as exc:
         raise HTTPException(503, str(exc)[:400]) from exc
     return {
@@ -1463,10 +1527,14 @@ async def api_studio_transcribe(
     file: UploadFile = File(...),
     language: str = Form("auto"),
     country: str = Form(""),
+    skip_preprocessing: str = Form("0"),
+    allow_seamless: str = Form("0"),
 ) -> dict:
-    """Studio: audio → matn (Seamless)."""
+    """Studio: audio → matn (Faster-Whisper; Seamless faqat allow_seamless=1)."""
+    from backend.config import WHISPER_MODEL_DIR, whisper_model_ready
+    from backend.services.audio_asr_pipeline import looks_preprocessed
     from backend.services.job_progress import job_slot, progress_callback, set_progress
-    from backend.services.seamless_rpc import seamless_rpc
+    from backend.services.studio_languages import nllb_code
     from backend.services.worker_control import prepare_worker_for_job
 
     raw = await file.read()
@@ -1479,8 +1547,17 @@ async def api_studio_transcribe(
     if lang not in ASR_LANGUAGES and lang not in {"auto", "uzn"}:
         lang = "auto"
     ctry = country if country in COUNTRY_KEYS else ""
+    skip_flag = str(skip_preprocessing or "0").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    orig_name = file.filename or "audio.wav"
+    if looks_preprocessed(orig_name):
+        skip_flag = True
 
-    suffix = Path(file.filename or "audio.wav").suffix.lower() or ".wav"
+    suffix = Path(orig_name).suffix.lower() or ".wav"
     if suffix not in {
         ".webm",
         ".weba",
@@ -1499,11 +1576,86 @@ async def api_studio_transcribe(
 
     tmp_dir = DATA_DIR / "studio_asr"
     tmp_dir.mkdir(parents=True, exist_ok=True)
-    tmp = tmp_dir / f"asr-{int(time.time() * 1000)}{suffix}"
+    # Original nomni saqlash — looks_preprocessed(tmp.name) ishlashi uchun
+    safe_stem = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in Path(orig_name).stem)[
+        :80
+    ] or "audio"
+    tmp = tmp_dir / f"asr-{int(time.time() * 1000)}-{safe_stem}{suffix}"
     try:
         tmp.write_bytes(raw)
 
-        def _run() -> str:
+        def _run_whisper() -> dict:
+            from backend.services.audio_asr_pipeline import audio_asr_pipeline
+
+            logger.info(
+                "Studio STT: backend=faster-whisper model=%s lang=%s skip_preprocessing=%s file=%s",
+                WHISPER_MODEL_DIR,
+                lang,
+                skip_flag,
+                orig_name,
+            )
+            with job_slot("studio_transcribe", "Boshqa AI ish tugaguncha navbatda…"):
+                set_progress(
+                    "studio_transcribe",
+                    20,
+                    "asr",
+                    "Whisper…" if skip_flag else "VAD + denoise + Whisper…",
+                    worker="faster-whisper",
+                )
+                result = audio_asr_pipeline.process_file(
+                    tmp,
+                    language=lang,
+                    skip_preprocessing=skip_flag,
+                )
+                set_progress(
+                    "studio_transcribe",
+                    95,
+                    "asr",
+                    "Tayyor",
+                    worker="faster-whisper",
+                )
+                wr = result.whisper
+                mms = result.mms
+                detected = (wr.language if wr else None) or lang
+                low = bool(wr.low_confidence) if wr else False
+                warning = (
+                    (result.stats.get("warning") if result.stats else None)
+                    or (wr.warning if wr else "")
+                    or ""
+                )
+                backend_used = str(
+                    (result.stats or {}).get("backend_used") or "faster-whisper"
+                )
+                return {
+                    "text": result.text or "",
+                    "language": detected,
+                    "detected_language": detected,
+                    "nllb_lang": (wr.nllb_lang if wr else None) or nllb_code(detected),
+                    "segments": [s.to_dict() for s in (wr.segments if wr else [])],
+                    "language_probs": (wr.language_probs if wr else {}) or {},
+                    "backend": backend_used,
+                    "backend_used": backend_used,
+                    "model_path": (wr.model_dir if wr else None) or str(WHISPER_MODEL_DIR),
+                    "skip_preprocessing": bool(result.stats.get("skip_preprocessing")),
+                    "low_confidence": low and not bool(result.text),
+                    "warning": warning if (low and not result.text) else "",
+                    "avg_logprob": wr.avg_logprob if wr else None,
+                    "mms": None if mms is None else mms.to_dict(),
+                    "ctc_used": bool((result.stats or {}).get("ctc_used")),
+                    "gemma_used": bool((result.stats or {}).get("gemma_used")),
+                    "stats": result.stats,
+                }
+
+        def _run_seamless() -> dict:
+            from backend.config import SEAMLESS_DIR
+            from backend.services.seamless_rpc import seamless_rpc
+
+            logger.warning(
+                "Studio STT FALLBACK: backend=seamless model=%s lang=%s file=%s",
+                SEAMLESS_DIR,
+                lang,
+                orig_name,
+            )
             with job_slot("studio_transcribe", "Boshqa AI ish tugaguncha navbatda…"):
                 ready = prepare_worker_for_job(
                     "seamless",
@@ -1518,12 +1670,75 @@ async def api_studio_transcribe(
                     "studio_transcribe",
                     45,
                     "asr",
-                    "Ovoz matnga aylanmoqda…",
+                    "SeamlessM4T…",
                     worker="seamless",
                 )
-                return seamless_rpc.transcribe(tmp, lang, ctry)
+                text = seamless_rpc.transcribe(tmp, lang, ctry)
+                # Seamless tgt aniqlangan bo‘lishi mumkin — tilni map qilamiz
+                detected = lang if lang not in {"auto", ""} else "tg"
+                from backend.config import resolve_seamless_tgt_lang
 
-        text = await asyncio.to_thread(_run)
+                tgt = resolve_seamless_tgt_lang(lang if lang != "auto" else "tg", ctry)
+                iso = {"tgk": "tg", "uzn": "uz", "rus": "ru", "eng": "en", "kaz": "kk", "kir": "ky"}.get(
+                    tgt, detected
+                )
+                return {
+                    "text": (text or "").strip(),
+                    "language": iso,
+                    "detected_language": iso,
+                    "nllb_lang": nllb_code(iso),
+                    "segments": [],
+                    "backend": "seamless",
+                    "backend_used": "seamless",
+                    "model_path": str(SEAMLESS_DIR),
+                    "seamless_tgt": tgt,
+                }
+
+        whisper_ok = whisper_model_ready()
+        allow_seam = str(allow_seamless or "0").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        logger.info(
+            "Studio STT route: whisper_ready=%s requested_lang=%s skip=%s allow_seamless=%s model=%s",
+            whisper_ok,
+            lang,
+            skip_flag,
+            allow_seam,
+            WHISPER_MODEL_DIR,
+        )
+        if not whisper_ok:
+            if allow_seam:
+                logger.warning(
+                    "Whisper model yo‘q (%s) — allow_seamless=1, Seamless ishlatiladi",
+                    WHISPER_MODEL_DIR,
+                )
+                payload = await asyncio.to_thread(_run_seamless)
+            else:
+                raise HTTPException(
+                    503,
+                    "Faster-Whisper modeli topilmadi "
+                    f"({WHISPER_MODEL_DIR}). "
+                    "model.bin joylang yoki offline download qiling. "
+                    "Seamless majburiy bo‘lsa: allow_seamless=1 "
+                    "(tojik radio uchun tavsiya etilMAYDI).",
+                )
+        else:
+            try:
+                payload = await asyncio.to_thread(_run_whisper)
+            except Exception as exc:
+                logger.exception("Faster-Whisper xato (model=%s)", WHISPER_MODEL_DIR)
+                if allow_seam:
+                    logger.warning("allow_seamless=1 — Seamless zaxira")
+                    payload = await asyncio.to_thread(_run_seamless)
+                else:
+                    raise HTTPException(
+                        503,
+                        f"Faster-Whisper ishlamadi: {str(exc)[:300]}. "
+                        "Seamless fallback o‘chirilgan (allow_seamless=0).",
+                    ) from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -1535,8 +1750,13 @@ async def api_studio_transcribe(
         except OSError:
             pass
 
-    text = (text or "").strip()
-    return {"text": text, "language": lang}
+    logger.info(
+        "Studio STT done: backend_used=%s detected_language=%s segs=%s",
+        payload.get("backend_used"),
+        payload.get("detected_language"),
+        len(payload.get("segments") or []),
+    )
+    return payload
 
 
 @app.get("/api/studio/transcribe/progress")

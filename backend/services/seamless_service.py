@@ -39,8 +39,9 @@ _ASR_DETECT_LANGS: tuple[str, ...] = (
 )
 _ASR_DETECT_SECONDS = 12.0
 _ASR_DETECT_MAX_TOKENS = 96
-_ASR_DETECT_DEFAULT = "uzn"
-_ASR_CORE_LANGS = frozenset({"uzn", "rus", "eng"})
+# HF/SSB radio loyihasi: auto default tgk (uzn emas — tojikni o‘zbek deb yozmaslik)
+_ASR_DETECT_DEFAULT = "tgk"
+_ASR_CORE_LANGS = frozenset({"tgk", "uzn", "rus", "eng"})
 
 
 def _transcription_score(text: str, mean_logprob: float | None = None) -> float:
@@ -385,19 +386,18 @@ class SeamlessService:
 
         scored.sort(key=lambda x: x[0], reverse=True)
         best_score, best_lang = scored[0]
-        # Juda yaqin ballar: mintaqaviy til (tgk…) tasodifan yutmasin
-        close = [lang for sc, lang in scored if best_score - sc < 1.5]
-        for lang in ("uzn", "rus", "eng"):
-            if lang in close:
-                if best_lang not in _ASR_CORE_LANGS or lang == best_lang:
-                    if lang != best_lang and best_lang not in _ASR_CORE_LANGS:
-                        logger.info(
-                            "Seamless til: yaqin ball — %s o‘rniga %s",
-                            best_lang,
-                            lang,
-                        )
-                        return lang
-                    break
+        # uzn vs tgk noaniq — HF radio uchun tgk prior (uzn ga majburan tortmaslik)
+        by_lang = {lang: sc for sc, lang in scored}
+        if "tgk" in by_lang and "uzn" in by_lang:
+            if abs(by_lang["tgk"] - by_lang["uzn"]) < 1.5 or (
+                best_lang == "uzn" and by_lang["tgk"] + 0.5 >= by_lang["uzn"]
+            ):
+                logger.info(
+                    "Seamless til: uzn/tgk noaniq (uzn=%.2f tgk=%.2f) → tgk",
+                    by_lang["uzn"],
+                    by_lang["tgk"],
+                )
+                return "tgk"
         return best_lang
 
     def _load(self) -> None:

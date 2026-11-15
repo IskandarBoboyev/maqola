@@ -43,35 +43,87 @@ _LAT_WORD_RUN = re.compile(
 
 def collapse_transcription_repeats(text: str) -> str:
     """
-    Seamless decoder loop: bir so‘z yoki 2–5 so‘zli ibora ketma-ket takrorlansa —
-    bitta nusxa qoldiriladi.
+    STT decoder loop: bir so‘z yoki 2–5 so‘zli ibora ketma-ket takrorlansa —
+    bitta nusxa qoldiriladi (Whisper: «бисползав бисползав»).
     """
     raw = (text or "").strip()
     if not raw:
         return ""
-    out = re.sub(r"\b(\S+)(?:\s+\1){2,}\b", r"\1", raw, flags=re.IGNORECASE)
+    # Bitta so‘z 2+ marta: «бисползав бисползав» → «бисползав»
+    out = re.sub(r"\b(\S+)(?:\s+\1)+\b", r"\1", raw, flags=re.IGNORECASE)
     for n in range(5, 1, -1):
         pat = re.compile(
-            rf"((?:\S+\s+){{{n - 1}}}\S+)(?:\s+\1){{2,}}",
+            rf"((?:\S+\s+){{{n - 1}}}\S+)(?:\s+\1)+",
             re.IGNORECASE,
         )
         prev = None
         while prev != out:
             prev = out
             out = pat.sub(r"\1", out)
-    # Yonma-yon bir xil qisqa jumlalar
+    # Yonma-yon / oxirdagi takror jumlalar (masalan «Зе ползавис ползав.» ikkinchi marta)
     parts = [p.strip() for p in _SENTENCE_SPLIT_RE.split(out) if p.strip()]
+    if len(parts) < 2:
+        parts = [p.strip() for p in re.split(r"\n+", out) if p.strip()]
     if len(parts) >= 2:
         deduped: list[str] = []
+        seen_keys: list[str] = []
         prev_key = ""
         for part in parts:
             key = re.sub(r"[^\w]+", "", part.lower(), flags=re.UNICODE)
-            if key and key == prev_key:
+            if not key:
+                continue
+            duplicate = key == prev_key or key in seen_keys
+            if not duplicate and len(key) >= 8:
+                # Oxirgi loop: yangi jumla oldingi jumlaning qismi/suffiksi
+                for seen in seen_keys:
+                    if key in seen or seen.endswith(key) or key.endswith(seen):
+                        duplicate = True
+                        break
+            if duplicate:
                 continue
             deduped.append(part)
+            seen_keys.append(key)
             prev_key = key
         out = " ".join(deduped)
     return re.sub(r"\s{2,}", " ", out).strip()
+
+
+def looks_like_whisper_loop(text: str) -> bool:
+    """
+    Whisper HF/SSB gallyutsinatsiyasi: qisqa ibora 2+ marta takror,
+    yoki matnning >55% i qisqarganda yo‘qoladi.
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return False
+    collapsed = collapse_transcription_repeats(raw)
+    if len(raw) >= 24 and len(collapsed) <= max(12, int(0.55 * len(raw))):
+        return True
+    # Bir xil qatorlar (UI da ikki marta chiqgan segment)
+    lines = [ln.strip() for ln in re.split(r"[\n]+", raw) if ln.strip()]
+    if len(lines) >= 2:
+        keys = [re.sub(r"[^\w]+", "", ln.lower(), flags=re.UNICODE) for ln in lines]
+        if keys and keys.count(keys[0]) == len(keys) and len(keys[0]) >= 8:
+            return True
+    words = _WORD_RE.findall(raw)
+    if not words:
+        return False
+    lower = [w.lower() for w in words]
+    if 2 <= len(lower) <= 14:
+        uniq = set(lower)
+        if len(uniq) <= max(2, len(lower) // 2):
+            return True
+    # 2–4 so‘zli n-gram 2+ marta va matnning ≥40% ini egallasa
+    if len(lower) >= 6:
+        for n in (4, 3, 2):
+            counts: dict[tuple[str, ...], int] = {}
+            for i in range(len(lower) - n + 1):
+                gram = tuple(lower[i : i + n])
+                counts[gram] = counts.get(gram, 0) + 1
+            for gram, count in counts.items():
+                if count >= 2 and n * count >= int(0.4 * len(lower)):
+                    return True
+    return False
 
 
 def strip_foreign_script_hallucination(text: str) -> str:

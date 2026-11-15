@@ -674,11 +674,21 @@ class DocumentPipeline:
         country: str = "",
     ) -> str:
         """
-        Shu kompyuterdagi ASR — SeamlessM4T v2 (barcha davlatlar uchun).
+        Shu kompyuterdagi ASR.
 
-        8 GB videokarta ASR va matn modellarini birga ko'tarmaydi, shuning uchun
-        keraksiz model bo'shatiladi. Modellar 3-6 soniyada qayta yuklanadi.
+        - faster-whisper: VAD Cascade → Resemble-Enhance (cuda:0) → Whisper (cuda:1)
+        - boshqa / default: SeamlessM4T v2
         """
+        key = (asr_model or "").strip().lower()
+        if key in {"faster-whisper", "whisper", "whisper-vad"}:
+            from backend.services.audio_asr_pipeline import audio_asr_pipeline
+
+            logger.info(
+                "Lokal ASR: Faster-Whisper pipeline (VAD + Resemble) — %s",
+                path.name,
+            )
+            return audio_asr_pipeline.transcribe(path, language=language)
+
         worker = "seamless"
         if USE_MODEL_SERVERS:
             _stop_gpu_peers(worker)

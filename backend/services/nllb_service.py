@@ -195,6 +195,41 @@ class NllbService:
             self._tokenizer = None
             empty_accelerator_cache()
 
+    def translate_segments(
+        self,
+        segments: list[str],
+        src_lang: str,
+        tgt_lang: str = TGT_UZBEK_LATIN,
+        *,
+        literal: bool = True,
+    ) -> list[str]:
+        """
+        Segment-by-segment tarjima (ASR → NLLB).
+
+        src_lang — aniq FLORES kodi (masalan tgk_Cyrl); auto emas.
+        max_new_tokens≤256, repetition_penalty=1.2, no_repeat_ngram_size=3.
+        """
+        self.ensure_loaded()
+        src = ensure_nllb_lang(src_lang, default="eng_Latn")
+        tgt = ensure_nllb_lang(tgt_lang, default=TGT_UZBEK_LATIN)
+        out: list[str] = []
+        for i, seg in enumerate(segments):
+            chunk = (seg or "").strip()
+            if not chunk:
+                out.append("")
+                continue
+            if src == tgt:
+                out.append(chunk)
+                continue
+            logger.info("NLLB segment %s/%s  src=%s → %s", i + 1, len(segments), src, tgt)
+            raw_out = self._translate_chunk(chunk, src, tgt, literal=literal)
+            piece = collapse_translation_repeats(clean_translation_output(raw_out))
+            if literal:
+                piece = strip_translation_extras(chunk, piece, trim_long=False)
+                piece = collapse_translation_repeats(piece)
+            out.append(piece or chunk)
+        return out
+
     def translate(
         self,
         text: str,
@@ -319,31 +354,29 @@ class NllbService:
         if strict_anti_repeat:
             ratio = 1.25
             floor = 48
-            cap = 512
+            cap = 256
         elif expand:
-            ratio = 2.8
-            floor = 128
-            cap = 1024
-        elif literal:
-            ratio = 2.2
+            ratio = 2.0
             floor = 96
-            cap = 1024
+            cap = 256
+        elif literal:
+            ratio = 1.8
+            floor = 64
+            cap = 256
         else:
-            ratio = 1.9
-            floor = 80
-            cap = 768
-        max_new = min(cap, max(floor, int(inp_len * ratio)))
+            ratio = 1.6
+            floor = 48
+            cap = 256
+        # Segment / radio tarjima: max_new_tokens=256 (hallucinatsiya oldini olish)
+        max_new = min(256, min(cap, max(floor, int(inp_len * ratio))))
         gen_kwargs: dict[str, Any] = {
             "forced_bos_token_id": bos,
             "max_new_tokens": max_new,
             "num_beams": 1,
             "do_sample": False,
-            "repetition_penalty": 1.35 if strict_anti_repeat else (1.15 if literal else 1.2),
-            "no_repeat_ngram_size": 4 if strict_anti_repeat else (0 if literal else 3),
+            "repetition_penalty": 1.35 if strict_anti_repeat else 1.2,
+            "no_repeat_ngram_size": 4 if strict_anti_repeat else 3,
         }
-        # Literal da no_repeat_ngram_size=0 — qonuniy takroriy so‘zlarni kesmasin
-        if gen_kwargs.get("no_repeat_ngram_size") == 0:
-            gen_kwargs.pop("no_repeat_ngram_size", None)
         with torch.inference_mode():
             try:
                 generated = model.generate(**encoded, **gen_kwargs)

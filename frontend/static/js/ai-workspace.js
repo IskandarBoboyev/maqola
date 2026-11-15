@@ -24,23 +24,32 @@
     { code: "pbt_Arab", label: "Pushtu" },
   ];
 
-  /** Seamless ASR: auto = eshitilgan til; uz/ru = shu tilda yozish. */
+  /** Faster-Whisper / NLLB: ISO → FLORES. Auto faqat ALLOWED_LANGS ichida. */
   const ASR_LANGS = [
-    { code: "auto", label: "Avto", short: "Avto" },
-    { code: "uz", label: "O‘zbek", short: "O‘zbek" },
-    { code: "ru", label: "Rus", short: "Rus" },
+    { code: "auto", label: "Avto (Auto-detect)", short: "Avto", nllb: "" },
+    { code: "tg", label: "Tojik tili", short: "Tojik", nllb: "tgk_Cyrl" },
+    { code: "kk", label: "Qozoq tili", short: "Qozoq", nllb: "kaz_Cyrl" },
+    { code: "ky", label: "Qirg'iz tili", short: "Qirg'iz", nllb: "kir_Cyrl" },
+    { code: "tk", label: "Turkman tili", short: "Turkman", nllb: "tuk_Latn" },
+    { code: "uz", label: "O'zbek tili", short: "O'zbek", nllb: "uzn_Latn" },
+    { code: "ru", label: "Rus tili", short: "Rus", nllb: "rus_Cyrl" },
+    { code: "en", label: "Ingliz tili", short: "Ingliz", nllb: "eng_Latn" },
   ];
 
   const state = {
     mod: "home",
     denoise: {
       file: null,
+      jobId: "",
       urlOrig: "",
       urlClean: "",
+      urlVad: "",
       usingClean: false,
       duration: 0,
       peaksOrig: null,
       peaksClean: null,
+      peaksVad: null,
+      stages: null,
       mediaRecorder: null,
       chunks: [],
     },
@@ -49,6 +58,10 @@
       url: "",
       segments: [],
       language: "auto",
+      detectedLanguage: "",
+      nllbLang: "",
+      skipPreprocessing: false,
+      backendUsed: "",
     },
     ocr: {
       pages: [],
@@ -272,30 +285,61 @@
     return Math.max(0, Math.min(1, el.currentTime / el.duration));
   }
 
+  function revokeIfBlob(url) {
+    if (url && String(url).startsWith("blob:")) URL.revokeObjectURL(url);
+  }
+
+  function setDownloadLink(id, href, filename) {
+    const a = $(id);
+    if (!a) return;
+    if (!href) {
+      a.hidden = true;
+      a.removeAttribute("href");
+      return;
+    }
+    a.hidden = false;
+    a.href = href;
+    if (filename) a.download = filename;
+  }
+
   function syncDenoiseBlocks() {
     const orig = $("aws-audio-orig");
     const clean = $("aws-audio-clean");
+    const vad = $("aws-audio-vad");
     const blockOrig = $("aws-block-orig");
     const blockClean = $("aws-block-clean");
+    const blockVad = $("aws-block-vad");
     if (blockOrig) blockOrig.classList.toggle("is-playing", !!(orig && !orig.paused && !orig.ended));
     if (blockClean) {
       blockClean.classList.toggle("is-playing", !!(clean && !clean.paused && !clean.ended));
       blockClean.classList.toggle("is-empty", !state.denoise.urlClean);
     }
+    if (blockVad) {
+      blockVad.classList.toggle("is-playing", !!(vad && !vad.paused && !vad.ended));
+      blockVad.classList.toggle("is-empty", !state.denoise.urlVad);
+    }
     const playOrig = $("aws-play-orig");
     const playClean = $("aws-play-clean");
+    const playVad = $("aws-play-vad");
     if (playOrig) playOrig.textContent = orig && !orig.paused && !orig.ended ? "Pauza" : "Eshitish";
     if (playClean) {
       playClean.disabled = !state.denoise.urlClean;
       playClean.textContent = clean && !clean.paused && !clean.ended ? "Pauza" : "Eshitish";
     }
+    if (playVad) {
+      playVad.disabled = !state.denoise.urlVad;
+      playVad.textContent = vad && !vad.paused && !vad.ended ? "Pauza" : "Eshitish";
+    }
     const hint = $("aws-clean-hint");
     if (hint) hint.hidden = !!state.denoise.urlClean;
+    const vadHint = $("aws-vad-hint");
+    if (vadHint) vadHint.hidden = !!state.denoise.urlVad;
   }
 
   function redrawWaves() {
     const orig = $("aws-audio-orig");
     const clean = $("aws-audio-clean");
+    const vad = $("aws-audio-vad");
     drawWave(
       $("aws-wave-orig"),
       state.denoise.peaksOrig,
@@ -308,11 +352,17 @@
       audioProgress(clean),
       cssVar("--ok", "#3dba8b")
     );
+    drawWave(
+      $("aws-wave-vad"),
+      state.denoise.peaksVad,
+      audioProgress(vad),
+      cssVar("--accent", "#5b9fd4")
+    );
     syncDenoiseBlocks();
   }
 
   function pauseDenoiseExcept(keepId) {
-    ["aws-audio-orig", "aws-audio-clean"].forEach((id) => {
+    ["aws-audio-orig", "aws-audio-clean", "aws-audio-vad"].forEach((id) => {
       if (id === keepId) return;
       const el = $(id);
       if (el && !el.paused) el.pause();
@@ -320,15 +370,20 @@
   }
 
   function toggleTrack(which) {
-    const id = which === "clean" ? "aws-audio-clean" : "aws-audio-orig";
+    const map = { orig: "aws-audio-orig", clean: "aws-audio-clean", vad: "aws-audio-vad" };
+    const id = map[which] || "aws-audio-orig";
     const a = $(id);
     if (!a) return;
     if (which === "clean" && !state.denoise.urlClean) {
       alert("Avval «Tozalashni boshlash» ni bosing");
       return;
     }
+    if (which === "vad" && !state.denoise.urlVad) {
+      alert("VAD natijasi hali yo‘q — avval tozalang");
+      return;
+    }
     if (!a.getAttribute("src") && !a.src) {
-      alert(which === "clean" ? "Tozalangan audio hali yo‘q" : "Avval audio yuklang");
+      alert(which === "orig" ? "Avval audio yuklang" : "Bu bosqich hali tayyor emas");
       return;
     }
     if (!a.paused && !a.ended) {
@@ -343,36 +398,60 @@
 
   async function loadDenoiseFile(file) {
     state.denoise.file = file;
-    if (state.denoise.urlOrig) URL.revokeObjectURL(state.denoise.urlOrig);
-    if (state.denoise.urlClean && state.denoise.urlClean !== state.denoise.urlOrig) {
-      URL.revokeObjectURL(state.denoise.urlClean);
-    }
+    state.denoise.jobId = "";
+    state.denoise.stages = null;
+    revokeIfBlob(state.denoise.urlOrig);
+    revokeIfBlob(state.denoise.urlClean);
+    revokeIfBlob(state.denoise.urlVad);
     state.denoise.urlOrig = URL.createObjectURL(file);
     state.denoise.urlClean = "";
+    state.denoise.urlVad = "";
     state.denoise.usingClean = false;
+    state.denoise.peaksClean = null;
+    state.denoise.peaksVad = null;
     const orig = $("aws-audio-orig");
     const clean = $("aws-audio-clean");
+    const vad = $("aws-audio-vad");
     if (orig) {
       orig.pause();
       orig.src = state.denoise.urlOrig;
       orig.load();
     }
-    if (clean) {
-      clean.pause();
-      clean.removeAttribute("src");
-      clean.load();
-    }
+    [clean, vad].forEach((el) => {
+      if (!el) return;
+      el.pause();
+      el.removeAttribute("src");
+      el.load();
+    });
+    setDownloadLink("aws-dl-orig", state.denoise.urlOrig, file.name || "original.wav");
+    setDownloadLink("aws-dl-clean", "");
+    setDownloadLink("aws-dl-vad", "");
     const buf = await file.arrayBuffer();
     const decoded = await decodePeaks(buf);
     state.denoise.peaksOrig = decoded.peaks;
-    state.denoise.peaksClean = null;
     state.denoise.duration = decoded.duration;
     $("aws-ab").hidden = false;
     $("aws-snr-badge").textContent = "Sifat —";
     enableRun("aws-denoise-run", true);
     markFileReady("aws-denoise-drop", true);
-    $("aws-denoise-hint").textContent = `${file.name} yuklandi. Aslini eshitishingiz mumkin — keyin «Tozalashni boshlash».`;
+    $("aws-denoise-hint").textContent = `${file.name} yuklandi. «Tozalashni boshlash» — denoise + VAD.`;
     redrawWaves();
+  }
+
+  async function bindStageAudio(audioId, url, peaksKey) {
+    const el = $(audioId);
+    if (el) {
+      el.pause();
+      el.src = url;
+      el.load();
+    }
+    try {
+      const buf = await fetch(url).then((r) => r.arrayBuffer());
+      const decoded = await decodePeaks(buf);
+      state.denoise[peaksKey] = decoded.peaks;
+    } catch (_) {
+      state.denoise[peaksKey] = null;
+    }
   }
 
   async function runDenoise() {
@@ -383,11 +462,11 @@
     const runBtn = $("aws-denoise-run");
     const hint = $("aws-denoise-hint");
     setBusy("aws-panel-denoise", "aws-denoise-progress", runBtn, true);
-    if (hint) hint.textContent = "Tozalash bajarilmoqda…";
+    if (hint) hint.textContent = "Denoise + VAD bajarilmoqda…";
     try {
       const fd = new FormData();
       fd.append("file", state.denoise.file, state.denoise.file.name || "audio.wav");
-      const res = await fetch("/api/studio/denoise", { method: "POST", body: fd });
+      const res = await fetch("/api/studio/denoise?mode=denoise", { method: "POST", body: fd });
       if (!res.ok) {
         let detail = res.statusText;
         try {
@@ -395,25 +474,47 @@
         } catch (_) {
           /* ignore */
         }
-        throw new Error(detail);
+        throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
       }
-      const snr = res.headers.get("X-DFN-SNR-Delta");
-      const blob = await res.blob();
-      if (state.denoise.urlClean) URL.revokeObjectURL(state.denoise.urlClean);
-      state.denoise.urlClean = URL.createObjectURL(blob);
-      const clean = $("aws-audio-clean");
-      if (clean) {
-        clean.pause();
-        clean.src = state.denoise.urlClean;
-        clean.load();
+      const meta = await res.json();
+      const stages = meta.stages || {};
+      state.denoise.jobId = meta.job_id || "";
+      state.denoise.stages = stages;
+
+      const origUrl = stages.original && stages.original.download;
+      const cleanUrl = stages.denoised && stages.denoised.download;
+      const vadUrl = stages.vad && stages.vad.download;
+
+      if (origUrl) {
+        revokeIfBlob(state.denoise.urlOrig);
+        state.denoise.urlOrig = origUrl;
+        setDownloadLink("aws-dl-orig", origUrl, "01_original.wav");
+        await bindStageAudio("aws-audio-orig", origUrl, "peaksOrig");
       }
-      const cleanedBuf = await blob.arrayBuffer();
-      const decoded = await decodePeaks(cleanedBuf);
-      state.denoise.peaksClean = decoded.peaks;
+      if (cleanUrl) {
+        revokeIfBlob(state.denoise.urlClean);
+        state.denoise.urlClean = cleanUrl;
+        setDownloadLink("aws-dl-clean", cleanUrl, "02_denoised.wav");
+        await bindStageAudio("aws-audio-clean", cleanUrl, "peaksClean");
+      }
+      if (vadUrl) {
+        revokeIfBlob(state.denoise.urlVad);
+        state.denoise.urlVad = vadUrl;
+        setDownloadLink("aws-dl-vad", vadUrl, "03_vad.wav");
+        await bindStageAudio("aws-audio-vad", vadUrl, "peaksVad");
+      }
+
       state.denoise.usingClean = true;
-      $("aws-snr-badge").textContent = snr ? `Sifat +${snr} dB` : "Sifat yaxshilandi";
+      const vadInfo = (stages.vad && stages.vad.vad) || {};
+      const removed = vadInfo.silence_removed_sec;
+      const segs = vadInfo.speech_segments;
+      $("aws-snr-badge").textContent =
+        removed != null
+          ? `VAD −${removed}s sukut · ${segs || 0} bo‘lak`
+          : "Denoise + VAD tayyor";
       if (hint) {
-        hint.textContent = "Tayyor. Asl va tozalanganni alohida eshitib solishtiring.";
+        hint.textContent =
+          "Tayyor: 1) asl  2) shovqinsiz  3) VAD. Har birini eshitib / yuklab olishingiz mumkin.";
       }
       redrawWaves();
     } catch (err) {
@@ -569,6 +670,13 @@
     return row ? row.short || row.label : "Avto";
   }
 
+  function asrNllbCode(code) {
+    const row = ASR_LANGS.find((x) => x.code === code);
+    if (row && row.nllb) return row.nllb;
+    if (code && String(code).includes("_")) return code;
+    return "";
+  }
+
   function setAsrLangMenuOpen(open) {
     const dd = $("aws-asr-lang-dd");
     const btn = $("aws-asr-lang-btn");
@@ -629,8 +737,16 @@
     }
   }
 
-  async function loadAsrFile(file) {
+  async function loadAsrFile(file, opts) {
     state.asr.file = file;
+    // Skip: aniq handoff yoki tozalangan fayl nomi
+    if (opts && opts.skipPreprocessing) {
+      state.asr.skipPreprocessing = true;
+    } else {
+      state.asr.skipPreprocessing = /03_vad|02_denoised|_vad|_denoised|vad_sukutsiz|tozalangan/i.test(
+        file.name || ""
+      );
+    }
     if (state.asr.url) URL.revokeObjectURL(state.asr.url);
     state.asr.url = URL.createObjectURL(file);
     const audio = $("aws-asr-audio");
@@ -684,8 +800,13 @@
         }
       }, 800);
       const fd = new FormData();
-      fd.append("file", state.asr.file, state.asr.file.name || "audio.wav");
+      const fname = state.asr.file.name || "audio.wav";
+      fd.append("file", state.asr.file, fname);
       fd.append("language", language);
+      const skip =
+        state.asr.skipPreprocessing ||
+        /03_vad|02_denoised|_vad|_denoised|vad_sukutsiz|tozalangan/i.test(fname);
+      fd.append("skip_preprocessing", skip ? "1" : "0");
       const res = await fetch("/api/studio/transcribe", { method: "POST", body: fd });
       if (!res.ok) {
         let detail = res.statusText;
@@ -699,12 +820,38 @@
       const data = await res.json();
       const audio = $("aws-asr-audio");
       const dur = audio.duration && !Number.isNaN(audio.duration) ? audio.duration : 0;
-      state.asr.segments = demoSegmentsFromText(data.text || "", dur || 12);
+      const detected = data.detected_language || data.language || language;
+      state.asr.detectedLanguage = detected;
+      state.asr.nllbLang = data.nllb_lang || asrNllbCode(detected);
+      state.asr.backendUsed = data.backend_used || data.backend || "";
+      state.asr.skipPreprocessing = false;
+      if (Array.isArray(data.segments) && data.segments.length) {
+        state.asr.segments = data.segments.map((s) => ({
+          start: Number(s.start) || 0,
+          end: Number(s.end) || 0,
+          text: s.text || "",
+        }));
+      } else {
+        state.asr.segments = demoSegmentsFromText(data.text || "", dur || 12);
+      }
       applyProg(100, "Tayyor");
       if (status) {
-        status.textContent = data.text
-          ? `Tayyor · ${asrLangLabel(language)}`
-          : "Matn topilmadi";
+        const be = state.asr.backendUsed ? ` · ${state.asr.backendUsed}` : "";
+        const skipNote = data.skip_preprocessing ? " · skip-prep" : "";
+        if (data.low_confidence || data.warning) {
+          status.textContent =
+            data.warning ||
+            "Past ishonch: model radio nutqni taniolmadi";
+        } else {
+          const ctcNote = data.ctc_used ? " · ctc" : "";
+          const gemNote = data.gemma_used ? " · gemma" : "";
+          status.textContent = data.text
+            ? `Tayyor · ${asrLangLabel(detected)}${be}${skipNote}${ctcNote}${gemNote}`
+            : "Matn topilmadi";
+        }
+      }
+      if (data.low_confidence && data.warning) {
+        alert(data.warning);
       }
       renderTranscript();
     } catch (err) {
@@ -881,6 +1028,23 @@
     if (mod === "translate") {
       setModule("translate");
       $("aws-nllb-src").value = text || "";
+      // ASR dan kelgan aniq FLORES src (tg → tgk_Cyrl) — uzn_Latn deb xato yubormaslik
+      const srcSel = $("aws-lang-src");
+      const nllb =
+        state.asr.nllbLang ||
+        asrNllbCode(state.asr.detectedLanguage) ||
+        asrNllbCode(state.asr.language);
+      if (srcSel && nllb) {
+        // Select da FLORES kod bo‘lmasa — qo‘shib tanlash
+        let opt = Array.from(srcSel.options).find((o) => o.value === nllb);
+        if (!opt) {
+          opt = document.createElement("option");
+          opt.value = nllb;
+          opt.textContent = asrLangLabel(state.asr.detectedLanguage || state.asr.language) || nllb;
+          srcSel.appendChild(opt);
+        }
+        srcSel.value = nllb;
+      }
       updateCounts();
     } else if (mod === "transcribe") {
       setModule("transcribe");
@@ -1376,7 +1540,8 @@
     $("aws-denoise-mic") && $("aws-denoise-mic").addEventListener("click", toggleMic);
     $("aws-play-orig") && $("aws-play-orig").addEventListener("click", () => toggleTrack("orig"));
     $("aws-play-clean") && $("aws-play-clean").addEventListener("click", () => toggleTrack("clean"));
-    ["aws-audio-orig", "aws-audio-clean"].forEach((id) => {
+    $("aws-play-vad") && $("aws-play-vad").addEventListener("click", () => toggleTrack("vad"));
+    ["aws-audio-orig", "aws-audio-clean", "aws-audio-vad"].forEach((id) => {
       const a = $(id);
       if (!a) return;
       a.addEventListener("play", () => {
@@ -1391,14 +1556,16 @@
     $("aws-send-transcribe") &&
       $("aws-send-transcribe").addEventListener("click", () => {
         const f = state.denoise.file;
-        if (state.denoise.urlClean) {
-          fetch(state.denoise.urlClean)
+        // VAD (sukutsiz) — Whisper uchun eng yaxshi; bo‘lmasa denoise
+        const bestUrl = state.denoise.urlVad || state.denoise.urlClean;
+        // Nomda 03_vad / 02_denoised — backend ikkinchi denoise/VAD qilmasin
+        const bestName = state.denoise.urlVad ? "03_vad.wav" : "02_denoised.wav";
+        if (bestUrl) {
+          fetch(bestUrl)
             .then((r) => r.blob())
             .then((blob) => {
-              const cleanFile = new File([blob], "tozalangan.wav", {
-                type: "audio/wav",
-              });
-              loadAsrFile(cleanFile);
+              const stageFile = new File([blob], bestName, { type: "audio/wav" });
+              loadAsrFile(stageFile, { skipPreprocessing: true });
               setModule("transcribe");
             })
             .catch(() => {
