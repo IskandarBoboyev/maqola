@@ -1,0 +1,220 @@
+{
+  "local_hardware": {
+    "system": "Darwin",
+    "machine": "arm64",
+    "processor": "arm",
+    "python": "3.14.7",
+    "profile": "Apple Mac M5 Max 48GB",
+    "device": "cpu",
+    "ram_gb": 48.0
+  },
+  "profiles": {
+    "Apple Mac M5 Max 48GB": {
+      "hardware": "Apple Mac M5 Max 48GB",
+      "note": "measured",
+      "configs": {
+        "P0_Raw_Noisy|A1_Whisper_Large_v3_Std": {
+          "RTF": 0.8567319626826793,
+          "latency_ms_per_sec": 856.7319626826793,
+          "peak_ram_mb": 11458.046875,
+          "peak_vram_mb": 4500.0,
+          "throughput_xRT": 1.1672262079130402
+        },
+        "P0_Raw_Noisy|A2_Whisper_Large_v3_AntiHalluc": {
+          "RTF": 0.9701880490351469,
+          "latency_ms_per_sec": 970.1880490351468,
+          "peak_ram_mb": 11458.046875,
+          "peak_vram_mb": 4500.0,
+          "throughput_xRT": 1.0307280129810927
+        },
+        "P0_Raw_Noisy|A3_MMS_1B_All_CTC": {
+          "RTF": 0.15062899168906732,
+          "latency_ms_per_sec": 150.62899168906733,
+          "peak_ram_mb": 11458.046875,
+          "peak_vram_mb": 3500.0,
+          "throughput_xRT": 6.638828214851419
+        },
+        "P1_Bandpass_VAD|A1_Whisper_Large_v3_Std": {
+          "RTF": 1.0283806982535035,
+          "latency_ms_per_sec": 1028.3806982535036,
+          "peak_ram_mb": 11459.765625,
+          "peak_vram_mb": 4500.0,
+          "throughput_xRT": 0.9724025370160074
+        },
+        "P1_Bandpass_VAD|A2_Whisper_Large_v3_AntiHalluc": {
+          "RTF": 1.2412951419886933,
+          "latency_ms_per_sec": 1241.2951419886933,
+          "peak_ram_mb": 11459.765625,
+          "peak_vram_mb": 4500.0,
+          "throughput_xRT": 0.8056101777679469
+        },
+        "P1_Bandpass_VAD|A3_MMS_1B_All_CTC": {
+          "RTF": 0.12253928866089442,
+          "latency_ms_per_sec": 122.53928866089441,
+          "peak_ram_mb": 11459.765625,
+          "peak_vram_mb": 3500.0,
+          "throughput_xRT": 8.160647992394678
+        },
+        "P2_DFN3_Bandpass_VAD|A1_Whisper_Large_v3_Std": {
+          "RTF": 0.918844180883022,
+          "latency_ms_per_sec": 918.844180883022,
+          "peak_ram_mb": 11464.078125,
+          "peak_vram_mb": 4500.0,
+          "throughput_xRT": 1.0883238102884716
+        },
+        "P2_DFN3_Bandpass_VAD|A2_Whisper_Large_v3_AntiHalluc": {
+          "RTF": 1.0625107040418613,
+          "latency_ms_per_sec": 1062.5107040418613,
+          "peak_ram_mb": 11464.078125,
+          "peak_vram_mb": 4500.0,
+          "throughput_xRT": 0.9411669889027315
+        },
+        "P2_DFN3_Bandpass_VAD|A3_MMS_1B_All_CTC": {
+          "RTF": 0.12051507813073759,
+          "latency_ms_per_sec": 120.51507813073758,
+          "peak_ram_mb": 11464.078125,
+          "peak_vram_mb": 3500.0,
+          "throughput_xRT": 8.29771689576616
+        }
+      }
+    },
+    "NVIDIA RTX 3070 8GB": {
+      "hardware": "NVIDIA RTX 3070 8GB",
+      "note": "scaled_estimate",
+      "configs": {
+        "P0_Raw_Noisy|A1_Whisper_Large_v3_Std": {
+          "RTF": 0.29985618693893773,
+          "latency_ms_per_sec": 299.85618693893775,
+          "peak_ram_mb": 11458.046875,
+          "peak_vram_mb": 4500.0,
+          "throughput_xRT": 3.3349320226086863
+        },
+        "P0_Raw_Noisy|A2_Whisper_Large_v3_AntiHalluc": {
+          "RTF": 0.3395658171623014,
+          "latency_ms_per_sec": 339.5658171623014,
+          "peak_ram_mb": 11458.046875,
+          "peak_vram_mb": 4500.0,
+          "throughput_xRT": 2.94493717994598
+        },
+        "P0_Raw_Noisy|A3_MMS_1B_All_CTC": {
+          "RTF": 0.05272014709117356,
+          "latency_ms_per_sec": 52.72014709117356,
+          "peak_ram_mb": 11458.046875,
+          "peak_vram_mb": 3500.0,
+          "throughput_xRT": 18.968080613861197
+        },
+        "P1_Bandpass_VAD|A1_Whisper_Large_v3_Std": {
+          "RTF": 0.3599332443887262,
+          "latency_ms_per_sec": 359.9332443887262,
+          "peak_ram_mb": 11459.765625,
+          "peak_vram_mb": 4500.0,
+          "throughput_xRT": 2.7782929629028783
+        },
+        "P1_Bandpass_VAD|A2_Whisper_Large_v3_AntiHalluc": {
+          "RTF": 0.4344532996960426,
+          "latency_ms_per_sec": 434.4532996960426,
+          "peak_ram_mb": 11459.765625,
+          "peak_vram_mb": 4500.0,
+          "throughput_xRT": 2.301743365051277
+        },
+        "P1_Bandpass_VAD|A3_MMS_1B_All_CTC": {
+          "RTF": 0.042888751031313045,
+          "latency_ms_per_sec": 42.88875103131304,
+          "peak_ram_mb": 11459.765625,
+          "peak_vram_mb": 3500.0,
+          "throughput_xRT": 23.316137121127653
+        },
+        "P2_DFN3_Bandpass_VAD|A1_Whisper_Large_v3_Std": {
+          "RTF": 0.3215954633090577,
+          "latency_ms_per_sec": 321.5954633090577,
+          "peak_ram_mb": 11464.078125,
+          "peak_vram_mb": 4500.0,
+          "throughput_xRT": 3.109496600824204
+        },
+        "P2_DFN3_Bandpass_VAD|A2_Whisper_Large_v3_AntiHalluc": {
+          "RTF": 0.37187874641465146,
+          "latency_ms_per_sec": 371.87874641465146,
+          "peak_ram_mb": 11464.078125,
+          "peak_vram_mb": 4500.0,
+          "throughput_xRT": 2.6890485397220902
+        },
+        "P2_DFN3_Bandpass_VAD|A3_MMS_1B_All_CTC": {
+          "RTF": 0.04218027734575815,
+          "latency_ms_per_sec": 42.18027734575816,
+          "peak_ram_mb": 11464.078125,
+          "peak_vram_mb": 3500.0,
+          "throughput_xRT": 23.707762559331883
+        }
+      }
+    },
+    "NVIDIA RTX A5000 24GB": {
+      "hardware": "NVIDIA RTX A5000 24GB",
+      "note": "scaled_estimate",
+      "configs": {
+        "P0_Raw_Noisy|A1_Whisper_Large_v3_Std": {
+          "RTF": 0.15421175328288225,
+          "latency_ms_per_sec": 154.21175328288226,
+          "peak_ram_mb": 11458.046875,
+          "peak_vram_mb": 6300.0,
+          "throughput_xRT": 6.484590043961335
+        },
+        "P0_Raw_Noisy|A2_Whisper_Large_v3_AntiHalluc": {
+          "RTF": 0.17463384882632643,
+          "latency_ms_per_sec": 174.63384882632644,
+          "peak_ram_mb": 11458.046875,
+          "peak_vram_mb": 6300.0,
+          "throughput_xRT": 5.726266738783849
+        },
+        "P0_Raw_Noisy|A3_MMS_1B_All_CTC": {
+          "RTF": 0.027113218504032116,
+          "latency_ms_per_sec": 27.113218504032115,
+          "peak_ram_mb": 11458.046875,
+          "peak_vram_mb": 4900.0,
+          "throughput_xRT": 36.882378971396776
+        },
+        "P1_Bandpass_VAD|A1_Whisper_Large_v3_Std": {
+          "RTF": 0.18510852568563063,
+          "latency_ms_per_sec": 185.10852568563064,
+          "peak_ram_mb": 11459.765625,
+          "peak_vram_mb": 6300.0,
+          "throughput_xRT": 5.402236316755597
+        },
+        "P1_Bandpass_VAD|A2_Whisper_Large_v3_AntiHalluc": {
+          "RTF": 0.2234331255579648,
+          "latency_ms_per_sec": 223.4331255579648,
+          "peak_ram_mb": 11459.765625,
+          "peak_vram_mb": 6300.0,
+          "throughput_xRT": 4.4756120987108154
+        },
+        "P1_Bandpass_VAD|A3_MMS_1B_All_CTC": {
+          "RTF": 0.022057071958960995,
+          "latency_ms_per_sec": 22.057071958960996,
+          "peak_ram_mb": 11459.765625,
+          "peak_vram_mb": 4900.0,
+          "throughput_xRT": 45.33693329108155
+        },
+        "P2_DFN3_Bandpass_VAD|A1_Whisper_Large_v3_Std": {
+          "RTF": 0.16539195255894396,
+          "latency_ms_per_sec": 165.39195255894396,
+          "peak_ram_mb": 11464.078125,
+          "peak_vram_mb": 6300.0,
+          "throughput_xRT": 6.046243390491508
+        },
+        "P2_DFN3_Bandpass_VAD|A2_Whisper_Large_v3_AntiHalluc": {
+          "RTF": 0.19125192672753502,
+          "latency_ms_per_sec": 191.25192672753502,
+          "peak_ram_mb": 11464.078125,
+          "peak_vram_mb": 6300.0,
+          "throughput_xRT": 5.228705493904065
+        },
+        "P2_DFN3_Bandpass_VAD|A3_MMS_1B_All_CTC": {
+          "RTF": 0.021692714063532764,
+          "latency_ms_per_sec": 21.692714063532765,
+          "peak_ram_mb": 11464.078125,
+          "peak_vram_mb": 4900.0,
+          "throughput_xRT": 46.09842719870089
+        }
+      }
+    }
+  }
+}
